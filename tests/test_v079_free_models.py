@@ -17,8 +17,9 @@ def test_is_free_model_aceita_openrouter_free_e_nvidia():
 
 def test_is_free_model_rejeita_pagos_e_vazios():
     assert not fm.is_free_model("openrouter/anthropic/claude-opus-5")  # pago
-    assert not fm.is_free_model("opencode-go/kimi-k3")                 # OpenCode Go é pago
-    assert not fm.is_free_model("opencode/crouton-alpha-free")         # Zen fora do escopo do seletor
+    assert not fm.is_free_model("opencode-go/kimi-k3")                 # Go pago (sem -free)
+    assert fm.is_free_model("opencode/crouton-alpha-free")             # Zen grátis entra
+    assert fm.is_free_model("opencode-go/hy4-flash-free")              # Go -free entra
     assert not fm.is_free_model("")
     assert not fm.is_free_model("nvidia/")
 
@@ -35,8 +36,9 @@ def test_filter_free_models_dedup_ordena_e_marca_provedor():
         "linha com espaço:free",      # lixo
     ]
     itens = fm.filter_free_models(saida)
-    assert [i["provider"] for i in itens] == ["nvidia", "openrouter", "openrouter"]
+    assert [i["provider"] for i in itens] == ["google", "nvidia", "openrouter", "openrouter"]
     assert {i["id"] for i in itens} == {
+        "google/gemini-2.5-flash",
         "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
         "openrouter/free",
         "openrouter/google/gemma-4-31b-it:free",

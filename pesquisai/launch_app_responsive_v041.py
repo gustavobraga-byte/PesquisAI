@@ -1568,7 +1568,7 @@ def create_wrapper_html(
           <div style="font-size:11.5px;font-weight:600;color:var(--ink);margin-bottom:8px;">🎛️ Modelo gratuito padrão</div>
           <div style="display:flex;gap:6px;margin-bottom:8px;">
             <select id="free-prov" onchange="loadFreeModels()" style="background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:var(--radius);color:var(--ink);font-size:11.5px;padding:6px 8px;">
-              <option value="google">Google Gemini</option><option value="nvidia">NVIDIA</option><option value="openrouter">OpenRouter</option></select>
+              <option value="google">Google Gemini</option><option value="nvidia">NVIDIA</option><option value="openrouter">OpenRouter</option><option value="opencode">OpenCode (Zen) — grátis</option><option value="opencode-go">OpenCode Go — modelos -free</option></select>
             <select id="free-model" style="flex:1;min-width:0;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:var(--radius);color:var(--ink);font-size:11.5px;padding:6px 8px;"></select>
           </div>
           <button onclick="setDefaultModel()" style="padding:6px 12px;font-size:11.5px;background:var(--accent-dim);border:1px solid rgba(var(--accent-rgb),.3);border-radius:var(--radius);color:var(--accent);cursor:pointer;">Definir como padrão</button>
@@ -5116,7 +5116,7 @@ def create_wrapper_html(
       toast("💾 Autosave: a cada " + mins + " min · " + _AS_SCOPE_LABEL[scope], "info");
     }
 
-    // v0.7.9 — seletor de gratuitos (OpenRouter/NVIDIA) e modelo padrão
+    // v0.7.9+ — seletor de gratuitos (OpenRouter/NVIDIA/OpenCode) e modelo padrão
     async function loadFreeModels() {
       const prov = document.getElementById("free-prov").value;
       const sel = document.getElementById("free-model");
@@ -6460,8 +6460,23 @@ def create_wrapper_html(
       var provs = (f.providers || []).join(", ");
       if (txt) txt.textContent = "Você utilizará alguns modelos gratuitos, se disponíveis no momento — "
         + f.count + " estão disponíveis agora" + (provs ? " (" + provs + ")" : "") + ".";
-      if (det) det.textContent = "A disponibilidade pode mudar. Se um modelo gratuito não responder, "
-        + "adicione uma chave depois em 🔌 Provedores.";
+      // Sem bump: mostrar QUAIS são os gratuitos do motor, não só a contagem.
+      var models = f.models || [];
+      if (det && models.length){
+        var byProv = {};
+        models.forEach(function(m){ (byProv[m.provider] = byProv[m.provider] || []).push(m.id); });
+        var html = '<b>Modelos gratuitos do motor:</b><br>';
+        Object.keys(byProv).sort().forEach(function(p){
+          html += '<span style="color:var(--accent)">' + escapeHtml(p) + '</span>: '
+            + escapeHtml(byProv[p].slice(0, 10).join(', ')) + '<br>';
+        });
+        html += '<br>A disponibilidade pode mudar. Se um modelo gratuito não responder, '
+          + 'adicione uma chave depois em 🔌 Provedores.';
+        det.innerHTML = html;
+      } else if (det) {
+        det.textContent = "A disponibilidade pode mudar. Se um modelo gratuito não responder, "
+          + "adicione uma chave depois em 🔌 Provedores.";
+      }
     } else {
       // f.known === false (motor fora do ar) ou count === 0: sem número inventado
       if (txt) txt.textContent = "Você utilizará alguns modelos gratuitos, se disponíveis no momento.";

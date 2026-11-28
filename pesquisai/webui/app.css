@@ -862,13 +862,16 @@ html[data-theme="pesquisai-light"] .send { color: #fff; }
 .settings-body {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  min-height: 340px;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: min(340px, 70vh);
   max-height: min(70vh, 620px);
+  overflow: hidden;
 }
 .settings-tabs {
   border-right: 1px solid var(--line);
   padding: 10px 8px;
   overflow-y: auto;
+  min-height: 0;
 }
 .settings-tabs .tab {
   display: block; width: 100%;
@@ -878,7 +881,10 @@ html[data-theme="pesquisai-light"] .send { color: #fff; }
 }
 .settings-tabs .tab:hover { background: var(--panel-2); color: var(--ink); }
 .settings-tabs .tab.active { background: var(--panel-2); color: var(--accent); }
-.settings-pane { padding: 14px 16px; overflow-y: auto; }
+.settings-pane { padding: 14px 16px; overflow-y: auto; min-height: 0;
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.settings-pane::-webkit-scrollbar { width: 8px; }
+.settings-pane::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }
 .settings-pane h3 {
   margin: 0 0 8px; font-size: 12.5px; font-weight: 650;
   font-family: "Montserrat", "Syne", sans-serif;

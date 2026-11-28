@@ -97,6 +97,20 @@ _BASE: dict[str, list[tuple[bytes, bytes]]] = [
     (b"What is the tech stack of this project?",
      "Qual a base de dados da minha pesquisa?".encode("utf-8")),
     (b"Fix broken tests", "Revise o artigo.".encode("utf-8")),
+    # v0.7.12-fix: esgotamento da cota gratuita deve avisar para AGUARDAR,
+    # sem empurrar a assinatura do OpenCode Go (upsell embutido no motor).
+    (
+        b"Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+        ("Créditos gratuitos esgotados. Aguarde a renovação da cota para continuar; não precisa assinar."
+         + " " * 7).encode("utf-8"),
+    ),
+    (b"You've used today's free messages.", "Créditos grátis: aguarde a cota.".encode("utf-8")),
+    (b"Free limit reached", "Créditos: aguarde".encode("utf-8")),
+    (
+        b"OpenCode Go gives you reliable access to the best open-source models for $10/month.",
+        ("Os créditos gratuitos acabaram. Aguarde a renovação da cota para continuar."
+         + " " * 5).encode("utf-8"),
+    ),
 ]
 
 _LOCALIZED: dict[str, list[tuple[bytes, bytes]]] = {
@@ -143,6 +157,8 @@ _TEXT_U16: dict[str, list[tuple[str, str]]] = {
     "pt-BR": [
         ('Ask anything\u2026 "', 'Escreva algo\u2026 "'),
         ('Run a command\u2026 "', 'Rodar comando\u2026 "'),
+        # Botão do upsell: vira orientação de espera (24 code units, exatos).
+        ('Upgrade to OpenCode Go \u2192', 'Aguarde a cota gratuita.'),
     ],
     "es": [
         ('Ask anything\u2026 "', 'Escribe algo\u2026 "'),

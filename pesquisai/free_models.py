@@ -8,7 +8,8 @@ Regras:
 - Google: modelos ``google/*`` (Gemini) com free tier no AI Studio.
 - NVIDIA: modelos ``nvidia/*`` do catálogo NVIDIA (uso gratuito com chave NVIDIA;
   limites e termos são do provedor).
-- OpenCode Go é PAGO e aparece só como link.
+- OpenCode (Zen) e os modelos ``opencode-go/*-free`` são GRATUITOS; os
+  demais modelos ``opencode-go/*`` (assinatura) NÃO entram no seletor.
 
 Responsabilidade: as chaves de API são do próprio usuário e não têm qualquer
 vínculo com a plataforma UFVAI.
@@ -18,7 +19,17 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-FREE_PROVIDER_IDS: tuple[str, ...] = ("google", "nvidia", "openrouter")
+FREE_PROVIDER_IDS: tuple[str, ...] = (
+    "google", "nvidia", "openrouter", "opencode", "opencode-go",
+)
+# Modelos OpenCode confirmados como gratuitos no catálogo (cost.free=True).
+_OPENCODE_FREE_IDS: frozenset[str] = frozenset({"big-pickle"})
+
+
+def _opencode_free(model_id: str) -> bool:
+    """Zen (``opencode/*``) e ``opencode-go/*-free`` são gratuitos."""
+    rest = model_id.split("/", 1)[1] if "/" in model_id else ""
+    return rest in _OPENCODE_FREE_IDS or rest.endswith("-free")
 
 KEY_LINKS: dict[str, str] = {
     "google": "https://aistudio.google.com/api-keys",
@@ -43,6 +54,8 @@ def is_free_model(model_id: str) -> bool:
     if mid.startswith("google/"):
         # Gemini tem free tier no AI Studio; a cota é do provedor.
         return len(mid) > len("google/")
+    if mid.startswith("opencode/") or mid.startswith("opencode-go/"):
+        return _opencode_free(mid)
     return False
 
 

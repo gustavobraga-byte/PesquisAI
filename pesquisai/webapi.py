@@ -1400,6 +1400,11 @@ def _error_reason(error: dict) -> str:
         "service unavailable", "capacity", "too many requests", "rate limit",
         "rate_limit", "quota", "resource_exhausted", "429", "503", "529",
     )
+    # Sem bump: "créditos gratuitos acabaram + OpenCode Go" merece aviso
+    # próprio, distinto de sobrecarga (que continua com retry âmbar).
+    if "opencode go" in blob and any(mark in blob for mark in (
+            "free", "limit", "credit", "quota", "crédit", "gratuit")):
+        return "credits"
     if status in (429, 503, 529) or any(mark in blob for mark in overload_markers):
         return "overloaded"
     return "error"

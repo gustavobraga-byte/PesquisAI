@@ -3203,8 +3203,14 @@
         clearForm(ev.id);
         break;
       case 'error':
+        // Sem bump: créditos gratuitos esgotados → aviso no motor.
+        if (ev.reason === 'credits') {
+          state.creditsExhausted = true;
+          if ($('#model-foot')) renderModelList('');
+          toast('Créditos gratuitos esgotados — aguarde a renovação da cota.', 'warn');
+        }
         // v0.7.11-web27: sobrecarga → avisa com retry; demais erros → vermelho
-        if (ev.reason === 'overloaded') {
+        else if (ev.reason === 'overloaded') {
           showRetryNotice({
             delayMs: ev.retryAfterMs || 0,
             attempt: 0,
@@ -4487,6 +4493,13 @@
       : 'catálogo vazio — o motor ainda está subindo';
     if (incompativeis) foot += ` · ${incompativeis} incompatíveis (< 50k)`;
     $('#model-foot').textContent = foot;
+    // Sem bump: aviso no motor quando os créditos gratuitos acabaram.
+    if (state.creditsExhausted) {
+      $('#model-foot').textContent = '⚠️ Créditos gratuitos esgotados — aguarde a renovação da cota.';
+      $('#model-foot').classList.add('credits-warning');
+    } else {
+      $('#model-foot').classList.remove('credits-warning');
+    }
   }
 
   function openModels() {

@@ -20,6 +20,7 @@ salva/criptografa e reinicia o serviço.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 # ── Provedores oferecidos no onboarding ────────────────────────────────────
@@ -444,27 +445,73 @@ def providers_public() -> list[dict[str, Any]]:
     return out
 
 
-def free_models_available() -> dict[str, Any]:
-    """Conta modelos **gratuitos e disponíveis** no catálogo do motor (web46).
+def _free_models_from_cli() -> list[dict[str, str]]:
+    """Lista os gratuitos via `opencode models` — funciona SEM sessão do motor.
 
-    Nunca inventa números: se o catálogo não puder ser lido, devolve
-    ``known=False`` e a interface mostra apenas uma mensagem genérica.
+    Usado no onboarding de novo usuário, quando o gateway HTTP do motor ainda
+    não está no ar e :func:`webapi.catalog` falharia.
+    """
+    try:
+        import shutil
+        import subprocess
+
+        from . import free_models as _fm
+
+        binary = shutil.which("opencode") or str(
+            Path.home() / ".opencode" / "bin" / "opencode"
+        )
+        if not binary or not os.path.isfile(binary):
+            return []
+        result = subprocess.run(
+            [binary, "models"], capture_output=True, text=True, timeout=25
+        )
+        return _fm.filter_free_models((result.stdout or "").splitlines())
+    except Exception:  # pragma: no cover — best-effort
+        return []
+
+
+def free_models_available() -> dict[str, Any]:
+    """Modelos **gratuitos** do catálogo do motor, inclusive para novo usuário.
+
+    Primeiro tenta o catálogo HTTP do motor; se ele ainda não subiu (caso típico
+    de quem nunca abriu uma sessão), cai para `opencode models` via CLI e
+    devolve também a LISTA de modelos, para a tela mostrar quais são.
     """
     try:
         from .webapi import catalog  # type: ignore
 
         data = catalog() or {}
-        models = data.get("models") or []
-        free = [m for m in models if (m.get("cost") or {}).get("free")]
-        ready = [m for m in free if m.get("available")]
+        catalog_models = data.get("models") or []
+        free = [m for m in catalog_models if (m.get("cost") or {}).get("free")]
+        if free:
+            items = [
+                {"id": str(m.get("modelID") or m.get("id") or ""),
+                 "provider": str(m.get("providerID") or "")}
+                for m in free
+            ]
+            items = [m for m in items if m["id"] and m["provider"]]
+            return {
+                "known": True,
+                "count": len([m for m in free if m.get("available")]) or len(items),
+                "total_free": len(free),
+                "providers": sorted({m["provider"] for m in items}),
+                "models": items,
+                "source": "catalog",
+            }
+    except Exception:  # pragma: no cover — motor fora do ar
+        pass
+
+    items = _free_models_from_cli()
+    if items:
         return {
             "known": True,
-            "count": len(ready),
-            "total_free": len(free),
-            "providers": sorted({m.get("providerID", "") for m in ready}),
+            "count": len(items),
+            "total_free": len(items),
+            "providers": sorted({m["provider"] for m in items}),
+            "models": items,
+            "source": "cli",
         }
-    except Exception:  # pragma: no cover — motor fora do ar
-        return {"known": False, "count": 0, "total_free": 0, "providers": []}
+    return {"known": False, "count": 0, "total_free": 0, "providers": [], "models": []}
 
 
 def onboarding_state(
