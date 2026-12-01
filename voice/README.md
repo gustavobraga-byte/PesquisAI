@@ -34,6 +34,22 @@ sua pergunta e clique em parar. O texto será transcrito e preenchido no chat.
 ### 3. Interface dedicada (opcional)
 Se preferir uma interface só de voz, acesse `http://127.0.0.1:8010`.
 
+### Instalação via `.deb` (offline)
+
+O pacote já inclui `voice/`, mas **não** inclui as bibliotecas Python de voz
+(em especial `torch`, que é grande). Se ao clicar no microfone aparecer
+"O servidor de voz não pôde ser iniciado automaticamente", instale as
+dependências **uma vez**, com rede disponível:
+
+```bash
+python3 -m pip install -r /opt/pesquisai/voice/requirements.txt
+ufvai --doctor
+```
+
+O `ufvai --doctor` agora verifica também `fastapi`, `uvicorn`, `numpy`,
+`soundfile`, `torch` e `google-genai`. A causa real da falha é devolvida pela
+interface e gravada em `~/PesquisAI/logs/voice-server.log`.
+
 ## Conversa ao vivo (grill-me)
 
 A página `/voz/live` conduz uma entrevista falada: uma pergunta por vez, até

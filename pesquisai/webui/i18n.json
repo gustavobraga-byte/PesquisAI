@@ -1,5 +1,5 @@
 {
-  "version": "0.7.11-web46",
+  "version": "0.7.12",
   "default": "pt-BR",
   "locales": {
     "pt-BR": {
@@ -202,6 +202,7 @@
       "key.background": "Segundo plano",
       "key.toggleSidebar": "Ocultar/mostrar sessões",
       "key.attach": "Anexar arquivo",
+      "key.dictate": "Ditar com a voz (Ctrl+M)",
       "key.copy": "Copiar",
       "key.close": "Fechar",
       "permission.title": "O motor precisa da sua autorização",
@@ -509,6 +510,7 @@
       "key.background": "Background",
       "key.toggleSidebar": "Hide/show sessions",
       "key.attach": "Attach file",
+      "key.dictate": "Dictate by voice (Ctrl+M)",
       "key.copy": "Copy",
       "key.close": "Close",
       "permission.title": "The engine needs your authorization",
@@ -816,6 +818,7 @@
       "key.background": "Segundo plano",
       "key.toggleSidebar": "Ocultar/mostrar sesiones",
       "key.attach": "Adjuntar archivo",
+      "key.dictate": "Dictar con la voz (Ctrl+M)",
       "key.copy": "Copiar",
       "key.close": "Cerrar",
       "permission.title": "El motor necesita tu autorización",
@@ -1123,6 +1126,7 @@
       "key.background": "Arrière-plan",
       "key.toggleSidebar": "Masquer/afficher les sessions",
       "key.attach": "Joindre un fichier",
+      "key.dictate": "Dicter vocalement (Ctrl+M)",
       "key.copy": "Copier",
       "key.close": "Fermer",
       "permission.title": "Le moteur a besoin de votre autorisation",
@@ -1430,6 +1434,7 @@
       "key.background": "后台",
       "key.toggleSidebar": "隐藏/显示会话",
       "key.attach": "附加文件",
+      "key.dictate": "语音听写 (Ctrl+M)",
       "key.copy": "复制",
       "key.close": "关闭",
       "permission.title": "引擎需要您的授权",

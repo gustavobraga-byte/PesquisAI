@@ -78,7 +78,7 @@ KEYS: list[str] = [
     "settings.shortcuts", "settings.modelRow", "settings.variantRow",
     "key.send", "key.newline", "key.commands", "key.mention", "key.palette", "key.cancel",
     "key.expandAll", "key.interrupt", "key.background", "key.toggleSidebar",
-    "key.attach", "key.copy", "key.close",
+    "key.attach", "key.dictate", "key.copy", "key.close",
     "permission.title", "permission.once", "permission.always", "permission.reject",
     "permission.done", "permission.action", "permission.resource",
     "warn.gatewayOld", "warn.gatewayOldBody",
@@ -154,7 +154,7 @@ def main() -> None:
         merged.update(TOOL_NAMES)
         tables[locale] = _table(merged)
     payload = {
-        "version": "0.7.11-web23",
+        "version": "0.7.12",
         "default": "pt-BR",
         "locales": tables,
     }

@@ -24,6 +24,12 @@ Compatível com o PesquisAI principal (v0.2.1+).
 ═════════════════════════════════════════════════════════════════════════
 Histórico de versões:
 ═══════════════════════════════════════════════════════════════════════
+  v0.7.12 (sem bump, rev 01/12) — 01/12/2026: 🎙️ Ctrl+M abre seletor
+    (Google Live / LFM3-Omni) e inicia o ditado automaticamente; boot do
+    Colab sem erro de porta 8001 (reaproveita, libera ou escolhe porta
+    livre); licença MIT revisada sem uso comercial; Apoio no Sobre =
+    Departamento de Economia Rural da UFV; atalho Ctrl+M em 5 idiomas.
+    `.deb` 0.7.12-offline1 reconstruído.
   v0.7.12 — 27/11/2026: 🎙️ Conversa ao vivo com voz + download do modelo local
     • PEDIDO DO AUTOR: incluir a conversa ao vivo com voz na versão atual e
       corrigir o download do modelo local (barra de progresso) e o proxy /voz.
@@ -569,8 +575,10 @@ __brand__: str = "UFVAI"
 __brand_tagline__: str = "Pesquisa científica com integridade."
 
 # ── Metadados do release ───────────────────────────────────────
-__release_date__: str = "2026-11-27"
-__codename__: str = "Conversa ao vivo com voz (Gemini Live + LFM3 local) + download do modelo com barra de progresso"
+# v0.7.12 (sem bump) — release atualizada em 01/12/2026 com as correções de
+# voz (Ctrl+M), boot do Colab e licença. Número mantido por decisão do autor.
+__release_date__: str = "2026-12-01"
+__codename__: str = "Voz com Ctrl+M e ditado automático · boot sem erro de porta · licença sem uso comercial"
 
 # ── Identidade do projeto ──────────────────────────────────────
 __author__: str = "Gustavo Bastos Braga"
@@ -578,7 +586,7 @@ __author_email__: str = "gustavo.braga@ufv.br"
 __institution__: str = "Universidade Federal de Viçosa (UFV)"
 __registry__: str = "10356285004"
 __repo_url__: str = "https://github.com/gustavobraga-byte/PesquisAI"
-__license__: str = "MIT"
+__license__: str = "MIT — sem uso comercial"
 
 # ── Compatibilidade ────────────────────────────────────────────
 __pesquisai_min_version__: str = "0.2.1"
@@ -653,12 +661,11 @@ __language_greetings__: dict[str, tuple[str, str, str]] = {
     ),
 }
 
-# ── Agências de fomento integradas ─────────────────────────────
+# ── Apoio institucional (exibido no "Sobre" da interface) ──────
+# Decisão do autor: substituir a lista de agências de fomento por apenas
+# o Departamento de Economia Rural da UFV.
 __supported_grant_agencies__: list[str] = [
-    # Brasil
-    "CNPq", "CAPES", "FAPEMIG", "FAPESP", "FINEP",
-    # Internacional
-    "NIH", "NSF", "ERC", "Wellcome", "Horizon_Europe",
+    "Departamento de Economia Rural da UFV",
 ]
 
 # ── Skills extras (v0.4.2.2) ────────────────────────────────────

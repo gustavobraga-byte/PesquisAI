@@ -1,0 +1,21 @@
+# Dependências do servidor de voz UFVAI (v0.7.12-fix)
+#
+# Instalação (modo offline/.deb):
+#   python3 -m pip install -r /opt/pesquisai/voice/requirements.txt
+# Se o sistema usar PEP 668 (Debian 12/Ubuntu 24.04), crie um venv ou use
+# --break-system-packages. O comando `ufvai --doctor` mostra o que falta.
+
+# Importadas no startup — sem elas a porta 8010 não abre
+fastapi>=0.100
+uvicorn>=0.22
+numpy>=1.23
+soundfile>=0.12
+torch>=2.0
+google-genai>=1.0
+
+# Sob demanda — download/carga do modelo local e transcrição de áudio
+huggingface_hub>=0.20
+transformers>=4.40
+accelerate>=0.28
+peft>=0.10
+librosa>=0.10

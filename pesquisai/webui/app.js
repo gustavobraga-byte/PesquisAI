@@ -4861,6 +4861,7 @@
         ['Ctrl+B', t('key.background')],
         ['Ctrl+\\', t('key.toggleSidebar')],
         ['Ctrl+U', t('key.attach')],
+        ['Ctrl+M', t('key.dictate')],
         ['Esc', t('key.interrupt')],
         ['Ctrl+Shift+R', t('key.close')],
       ];
@@ -4902,7 +4903,7 @@
       put(t('about.email'), about.email || '');
       put(t('about.institution'), about.institution || '');
       put(t('about.registry'), about.registry || '');
-      put(t('about.license'), about.license ? `MIT — ${about.license}` : '');
+      put(t('about.license'), about.license || '');
       put(t('about.languages'), (about.languages || '').replace(/_/g, '-'));
       put(t('about.agencies'), about.agencies || '');
       card.appendChild(rows);

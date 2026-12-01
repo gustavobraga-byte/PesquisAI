@@ -54,6 +54,7 @@
     "paste": "粘贴（Chrome）",
     "menu": "菜单与选项",
     "model": "更改模型",
+    "dictate": "语音听写",
     "history_prev": "上一条历史",
     "history_next": "下一条历史"
   },
@@ -96,11 +97,11 @@
   },
   "terms": {
     "title": "使用条款 — UFVAI",
-    "accept_label": "我已阅读并接受使用条款与 MIT 许可证",
+    "accept_label": "我已阅读并接受使用条款与 MIT 许可证（禁止商业使用）",
     "analytics_label": "可选：允许匿名使用统计",
     "btn_accept": "接受并开始",
     "btn_decline": "不接受",
     "declined": "您已拒绝使用条款。",
-    "license_link": "MIT 许可证（GitHub）"
+    "license_link": "MIT 许可证（禁止商业使用）（GitHub）"
   }
 }

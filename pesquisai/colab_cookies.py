@@ -26,16 +26,32 @@ Sem Colab (offline/.deb) o módulo não faz nada.
 from __future__ import annotations
 
 import html
+import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .constants import logger
 
-try:  # pragma: no cover - depende do ambiente
-    import google.colab  # type: ignore  # noqa: F401
-    IN_COLAB = True
-except ImportError:  # pragma: no cover
-    IN_COLAB = False
+def _in_colab() -> bool:
+    """Detecta o Colab de verdade.
+
+    O módulo `google.colab` existe até no .deb/offline (dependência instalada),
+    mas `google.colab.kernel` é None fora do notebook. B importar não basta:
+    exige kernel vivo + IPython.get_ipython().
+    """
+    try:
+        import google.colab  # type: ignore
+        from IPython import get_ipython  # type: ignore
+
+        if getattr(google.colab, "kernel", None) is None:
+            return False
+        return get_ipython() is not None
+    except Exception:
+        return False
+
+
+IN_COLAB = _in_colab()
 
 PROBE_PATH = "/ufvai-cookie-probe"
 DEFAULT_TIMEOUT_S = 20.0
@@ -73,7 +89,11 @@ PROBE_PAGE = """<!doctype html>
     result.error = String((e && e.message) || e);
   }
   function report() {
+    // 1) canal original (célula clássica)
     try { window.parent.postMessage(result, "*"); } catch (e) {}
+    // 2) canal confiável no Colab: o painel do kernel lê o título do iframe.
+    //    postMessage de saídas HTML do Colab é descartado pelo isolamento.
+    try { document.title = "ufvai-cookie:" + JSON.stringify(result); } catch (e) {}
   }
   // Prova independente: o iframe consegue falar com o kernel pelo proxy?
   fetch(window.location.pathname + "?ping=1", {cache: "no-store"})
@@ -155,6 +175,7 @@ def build_status_html(probe_url: str, timeout_ms: int = int(DEFAULT_TIMEOUT_S * 
   var warnEl = document.getElementById("ufvai-cookie-warn");
   var frame = document.getElementById("ufvai-cookie-frame");
   var settled = false;
+  var probeToken = "";
 
   function reveal(html) {{
     // Só agora o bloco vira visível: cookies liberados = nada na tela.
@@ -181,13 +202,32 @@ def build_status_html(probe_url: str, timeout_ms: int = int(DEFAULT_TIMEOUT_S * 
     // o bloqueio ainda pode ser reportado normalmente.
   }}
 
+  function verdict(d) {{
+    if (!d || d.ufvai !== "cookie-probe") {{ return; }}
+    probeToken = d.token || probeToken;
+    show(d.ok ? "ok" : (d.fetchOk ? "blocked" : "timeout"), d.error || "");
+  }}
+  window.__ufvaiCookieApply = show;  // canal de resultado lido pelo kernel
   window.addEventListener("message", function (ev) {{
     if (!ev.data || ev.data.ufvai !== "cookie-probe") {{ return; }}
     if (frame && ev.source !== frame.contentWindow) {{ return; }}
-    show(ev.data.ok ? "ok" : (ev.data.fetchOk ? "blocked" : "timeout"), ev.data.error);
+    verdict(ev.data);
   }});
 
-  setTimeout(function () {{ show("timeout", ""); }}, {int(timeout_ms)});
+  // O Colab descarta postMessage vindo de saídas HTML. O título do iframe é
+  // visível para o kernel via google.colab.output.eval_js — use-o como
+  // canal de resultado (com o mesmo token, para não aceitar cookie antigo).
+  var poll = setInterval(function () {{
+    if (settled || !frame) {{ return; }}
+    try {{
+      var t = frame.contentWindow.document.title || "";
+      if (t.indexOf("ufvai-cookie:") === 0) {{
+        var d = JSON.parse(t.slice("ufvai-cookie:".length));
+        if (d && d.token && (!probeToken || d.token === probeToken)) verdict(d);
+      }}
+    }} catch (e) {{ /* iframe ainda carregando / cross-origin */ }}
+  }}, 400);
+  setTimeout(function () {{ clearInterval(poll); show("timeout", ""); }}, {int(timeout_ms)});
 }})();
 </script>
 """
@@ -277,6 +317,55 @@ def show_cookie_check(timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
         base = output.eval_js(f"google.colab.kernel.proxyPort({port})")
         probe_url = str(base).rstrip("/") + PROBE_PATH
         display(HTML(build_status_html(probe_url, timeout_ms=int(timeout_s * 1000))))
+
+        def _collect() -> None:
+            """Lê o veredito do iframe no painel do navegador (/api/state)."""
+            deadline = time.time() + timeout_s
+            verdict: dict = {}
+            while time.time() < deadline:
+                try:
+                    title = str(
+                        output.eval_js(
+                            "document.getElementById('ufvai-cookie-frame')"
+                            "&&document.getElementById('ufvai-cookie-frame').contentWindow"
+                            ".document.title||''"
+                        )
+                        or ""
+                    )
+                    if title.startswith("ufvai-cookie:"):
+                        import json as _json
+
+                        verdict = _json.loads(title.split("ufvai-cookie:", 1)[1])
+                        if verdict.get("token"):
+                            break
+                except Exception:
+                    pass
+                time.sleep(0.4)
+            if verdict:
+                # postMessage pode ter sido descartado no Colab: reaplica o
+                # veredito no painel pelo canal de estado do output widget.
+                try:
+                    ok = bool(verdict.get("ok"))
+                    state = "ok" if ok else ("blocked" if verdict.get("fetchOk") else "timeout")
+                    output.eval_js(
+                        "window.__ufvaiCookieVerdict=" + __import__("json").dumps({
+                            "state": state, "error": verdict.get("error", "")
+                        }) + ";"
+                        "var b=document.getElementById('ufvai-cookie-box');"
+                        "if(b&&window.__ufvaiCookieApply){window.__ufvaiCookieApply("
+                        "window.__ufvaiCookieVerdict.state,"
+                        "window.__ufvaiCookieVerdict.error);}"
+                    )
+                except Exception:
+                    pass
+                logger.info(
+                    "Teste de cookies do Colab: state=%s (ok=%s, fetchOk=%s)",
+                    "ok" if verdict.get("ok") else "blocked",
+                    verdict.get("ok"), verdict.get("fetchOk"),
+                )
+
+        threading.Thread(target=_collect, daemon=True,
+                         name="ufvai-cookie-collect").start()
         threading.Timer(timeout_s + SERVER_GRACE_S, _shutdown, args=(server,)).start()
         return {"state": "checking", "port": port}
     except Exception as exc:  # noqa: BLE001

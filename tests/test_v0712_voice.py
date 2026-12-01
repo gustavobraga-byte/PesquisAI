@@ -70,5 +70,31 @@ def test_deb_inclui_voice():
     assert "pesquisai voice agents i18n" in src
 
 
+def test_autostart_falha_rapido_com_erro_acionavel(tmp_path, monkeypatch):
+    """v0.7.12-fix: falta de dependência não gera espera de 45 s nem erro cego."""
+    import sys
+    import time
+
+    sys.path.insert(0, str(ROOT))
+    from pesquisai import voice_autostart as va
+
+    monkeypatch.setattr(va, "_port_open", lambda *a, **k: False)
+    monkeypatch.setattr(va, "missing_dependencies", lambda: [("torch", "pip install torch")])
+    monkeypatch.setenv("UFVAI_LOG_DIR", str(tmp_path))
+
+    t0 = time.monotonic()
+    assert va.ensure_server(wait_seconds=60) is False
+    assert time.monotonic() - t0 < 2
+    msg = va.last_error()
+    assert "torch" in msg and "requirements.txt" in msg
+    assert va.log_path().name == "voice-server.log"
+
+
+def test_proxy_voz_devolve_detalhe_do_erro():
+    src = (ROOT / "pesquisai/webui_server.py").read_text(encoding="utf-8")
+    assert "voice_autostart.last_error()" in src
+    assert '"log": str(voice_autostart.log_path())' in src
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

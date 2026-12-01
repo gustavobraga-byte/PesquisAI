@@ -76,7 +76,10 @@ LEGACY_THEME_FILES: tuple[str, ...] = ("pesquisai-light.json",)
 
 # ── Portas ─────────────────────────────────────────────────
 TERMINAL_PORT: int = 8000
-WRAPPER_PORT: int = 8001
+# v0.7.12 (sem bump): porta do wrapper configurável. O boot do Colab pode
+# escolher outra porta se 8001 estiver ocupada por um processo que não responde
+# ao /health e não pode ser encerrado — sem pedir "reiniciar o runtime".
+WRAPPER_PORT: int = int(os.environ.get("UFVAI_WRAPPER_PORT", "8001"))
 # v0.7.11-web: proxy da SPA do OpenCode (interface web no lugar do ttyd)
 OCWEB_PORT: int = 8002
 # v0.7.11-web3: sessão atual (a SPA abre direto nela)

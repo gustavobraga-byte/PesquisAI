@@ -1,5 +1,36 @@
 # Changelog — PesquisAI
 
+## [0.7.12-rev2] — 2026-12-01 — 🎙️ Voz por Ctrl+M · boot sem erro de porta · licença revisada
+
+> Sem bump de versão: a release **0.7.12** foi atualizada em 01/12/2026.
+> `__release_date__` passou a `2026-12-01`; `.deb` `0.7.12-offline1` reconstruído.
+
+- **Voz:** `Ctrl+M` (e o botão da topbar) abrem sempre o seletor `/voz/start`
+  (Google Live / LFM3-Omni) em vez de tentar a porta 8010 direto; o ditado
+  começa automaticamente após a escolha. `voice.js` usa o proxy same-origin
+  `/voz`; o alerta antigo ("inicie-o com: cd agentes/lfm3-voz...") foi removido.
+- **Boot:** `PesquisAI.ipynb` reaproveita sessão viva via `/health`, encerra só
+  processos órfãos do UFVAI/ttyd em 8001/8000 (`pkill -9` + `fuser -k`) e, se
+  ainda ocupada, escolhe porta livre via `UFVAI_WRAPPER_PORT` — sem pedir
+  "reiniciar o runtime". Mesmo fix aplicado nas 6 cópias recentes do notebook
+  (`UFVAI-v0.7.11-web42-ux` … `web46`, `UFVAI-v0.7.11-web`).
+- **Licença:** adotada a MIT revisada com **restrição de uso comercial** do
+  próprio autor (`legacy_pesquisai`); ressalva propagada a docs e site.
+- **Sobre:** `Apoio` passou a ser somente **Departamento de Economia Rural da UFV**.
+- **Atalhos:** "Ditar com a voz — Ctrl+M" em PT/EN/ES/FR/ZH.
+- **Integridade:** `vendor/marked.min.js` (terceiros) preservado.
+
+---
+
+## [0.7.12-fix] — 2026-11-29 — 🔊 Diagnóstico do auto-start de voz no `.deb`
+
+- **Fix:** `voice_autostart.py` não descarta mais stdout/stderr — grava em `~/PesquisAI/logs/voice-server.log`, detecta dependências faltantes e morte prematura do processo, e expõe `last_error()` ao gateway.
+- **Fix:** o proxy `/voz/*` devolve a causa real da falha em vez de sempre culpar a pasta `voice/` (que já está no pacote).
+- **Novo:** `voice/requirements.txt` e verificação das deps de voz em `ufvai --doctor`.
+- **Nota:** sem bump de versão; `.deb` reconstruído como `0.7.12-offline1`.
+
+---
+
 ## [0.7.12] — 2026-11-27 — 🎙️ Conversa ao vivo com voz · 🎛️ Download com barra de progresso
 
 - **New features:** conversa ao vivo com voz (`voice/`: Gemini Live + LFM3-Omni-2B local, ASR/TTS/chat, auto-start no 1º `/voz/*`); download do modelo local com barra de progresso.

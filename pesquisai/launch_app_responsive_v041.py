@@ -1635,6 +1635,7 @@ def create_wrapper_html(
         <div class="shortcut-row"><span data-i18n="shortcuts.paste">Colar (Chrome)</span><span class="shortcut-key">Ctrl+Shift+V</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.menu">Menu e opções</span><span class="shortcut-key">Ctrl+P</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.model">Alterar modelo</span><span class="shortcut-key">Ctrl+X m</span></div>
+        <div class="shortcut-row"><span data-i18n="shortcuts.dictate">Ditar com a voz</span><span class="shortcut-key">Ctrl+M</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.history_prev">Histórico anterior</span><span class="shortcut-key">↑</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.history_next">Histórico seguinte</span><span class="shortcut-key">↓</span></div>
       </div>
@@ -5577,7 +5578,7 @@ def create_wrapper_html(
     <div class="t-sub">Pesquisa científica com integridade · UFV/DER · v{__VERSION__}</div>
     <div class="t-scroll">
       <h4>🇧🇷 Português</h4>
-      <p>O UFVAI é fornecido sob a <b>licença MIT</b>, sem garantias, e apoia pesquisa científica
+      <p>O UFVAI é fornecido sob a <b>licença MIT (sem uso comercial)</b>, sem garantias, e apoia pesquisa científica
       com <b>integridade</b>: valide as saídas da IA e declare o uso de IA conforme a Portaria CNPq
       nº 2.664/2026. Você é responsável pelas suas chaves de API (armazenadas cifradas no seu Google
       Drive), pelo conteúdo gerado e pelas políticas dos provedores de IA. Nenhum conteúdo do seu
@@ -5585,17 +5586,17 @@ def create_wrapper_html(
       após este aceite (legítimo interesse, LGPD art. 7º IX) e desligável a qualquer momento</b>
       (desmarque a opção acima ou UFVAI_TELEMETRY=0 — art. 18 §2º). Termos completos v2.1 no link abaixo.</p>
       <h4>🇺🇸 English</h4>
-      <p>UFVAI is provided under the <b>MIT license</b>, without warranty. Validate AI outputs and
+      <p>UFVAI is provided under the <b>MIT license (non-commercial use only)</b>, without warranty. Validate AI outputs and
       disclose AI use per CNPq Ordinance 2.664/2026. You are responsible for your API keys,
       generated content and provider policies. Telemetry is anonymous, cookie-free, <b>on by
       default after accepting these terms</b> (legitimate interest, LGPD art. 7º IX) and can be
       disabled anytime (uncheck above or UFVAI_TELEMETRY=0).</p>
-      <p style="opacity:.75">Español: licencia MIT, sin garantías; telemetría anónima activa por defecto, sin cookies, desactivable.
-      · Français : licence MIT, sans garantie ; télémétrie anonyme active par défaut, sans cookies, désactivable.
-      · 中文：MIT 许可证，不提供担保；遥测为匿名、默认开启（无 Cookie），可随时关闭。</p>
+      <p style="opacity:.75">Español: licencia MIT (uso no comercial), sin garantías; telemetría anónima activa por defecto, sin cookies, desactivable.
+      · Français : licence MIT (usage non commercial), sans garantie ; télémétrie anonyme active par défaut, sans cookies, désactivable.
+      · 中文：MIT 许可证（禁止商业使用），不提供担保；遥测为匿名、默认开启（无 Cookie），可随时关闭。</p>
     </div>
     <div class="t-links">
-      <a href="https://github.com/gustavobraga-byte/PesquisAI/blob/main/LICENSE" target="_blank" rel="noopener">📜 Licença MIT + Notice / License</a>
+      <a href="https://github.com/gustavobraga-byte/PesquisAI/blob/main/LICENSE" target="_blank" rel="noopener">📜 Licença MIT (sem uso comercial) + Notice / License</a>
       <a href="https://github.com/gustavobraga-byte/PesquisAI/blob/main/docs/TERMS_OF_USE.md" target="_blank" rel="noopener">📄 Termos completos v2.1 / Full terms</a>
       <a href="https://github.com/gustavobraga-byte/PesquisAI/blob/main/PRIVACY.md" target="_blank" rel="noopener">🔒 Privacidade · LGPD / Privacy</a>
     </div>
@@ -5631,7 +5632,7 @@ def create_wrapper_html(
       Name and e-mail to activate UFVAI and contact you; stored locally and in YOUR Drive; never sent to Google Analytics.</span>
     <div style="font-size:11.5px;line-height:1.5;margin:8px 0;padding:9px 11px;border:1px solid rgba(178,145,73,.35);border-radius:8px;">🔑 <b>Chaves de API são de sua responsabilidade</b> e não têm qualquer vínculo com esta plataforma (API keys are your responsibility and unrelated to this platform). <a href="https://github.com/gustavobraga-byte/PesquisAI/blob/main/docs/CHAVES_API.md" target="_blank" rel="noopener" style="color:#b29149;font-weight:600;">Como obter uma chave gratuita (NVIDIA / OpenRouter) →</a></div>
     <label class="t-check"><input type="checkbox" id="t-accept">
-      <span>Li e aceito os Termos de Uso e a Licença MIT &nbsp;<span style="opacity:.7">(I have read and accept the Terms of Use and the MIT License)</span></span></label>
+      <span>Li e aceito os Termos de Uso e a Licença MIT (sem uso comercial) &nbsp;<span style="opacity:.7">(I have read and accept the Terms of Use and the MIT License (non-commercial use only))</span></span></label>
     <div class="t-actions">
       <button class="t-no" id="t-decline-btn">Não aceitar / Decline</button>
       <button class="t-ok" id="t-accept-btn" disabled>Aceitar e começar / Accept</button>
@@ -7519,7 +7520,7 @@ def create_wrapper_html(
             "shortcuts.title": "Atalhos de Teclado",
             "shortcuts.copy": "Copiar seleção", "shortcuts.copy_hint": "Segure o Shift e selecione",
             "shortcuts.interrupt": "Interromper comando", "shortcuts.paste": "Colar (Chrome)",
-            "shortcuts.menu": "Menu e opções", "shortcuts.model": "Alterar modelo",
+            "shortcuts.menu": "Menu e opções", "shortcuts.model": "Alterar modelo", "shortcuts.dictate": "Ditar com a voz",
             "shortcuts.history_prev": "Histórico anterior", "shortcuts.history_next": "Histórico seguinte",
             "shortcuts.web": "Interface web",
             "shortcuts.web_send": "Enviar mensagem",
@@ -7739,7 +7740,7 @@ def create_wrapper_html(
             "shortcuts.title": "Keyboard Shortcuts",
             "shortcuts.copy": "Copy selection", "shortcuts.copy_hint": "Hold Shift and select",
             "shortcuts.interrupt": "Interrupt command", "shortcuts.paste": "Paste (Chrome)",
-            "shortcuts.menu": "Menu and options", "shortcuts.model": "Change model",
+            "shortcuts.menu": "Menu and options", "shortcuts.model": "Change model", "shortcuts.dictate": "Dictate by voice",
             "shortcuts.history_prev": "Previous history", "shortcuts.history_next": "Next history",
             "shortcuts.web": "Web interface",
             "shortcuts.web_send": "Send message",
@@ -7959,7 +7960,7 @@ def create_wrapper_html(
             "shortcuts.title": "Atajos de Teclado",
             "shortcuts.copy": "Copiar selección", "shortcuts.copy_hint": "Mantenga Shift y seleccione",
             "shortcuts.interrupt": "Interrumpir comando", "shortcuts.paste": "Pegar (Chrome)",
-            "shortcuts.menu": "Menú y opciones", "shortcuts.model": "Cambiar modelo",
+            "shortcuts.menu": "Menú y opciones", "shortcuts.model": "Cambiar modelo", "shortcuts.dictate": "Dictar con la voz",
             "shortcuts.history_prev": "Historial anterior", "shortcuts.history_next": "Historial siguiente",
             "shortcuts.web": "Interfaz web",
             "shortcuts.web_send": "Enviar mensaje",
@@ -8179,7 +8180,7 @@ def create_wrapper_html(
             "shortcuts.title": "Raccourcis clavier",
             "shortcuts.copy": "Copier la sélection", "shortcuts.copy_hint": "Maintenez Shift et sélectionnez",
             "shortcuts.interrupt": "Interrompre la commande", "shortcuts.paste": "Coller (Chrome)",
-            "shortcuts.menu": "Menu et options", "shortcuts.model": "Changer de modèle",
+            "shortcuts.menu": "Menu et options", "shortcuts.model": "Changer de modèle", "shortcuts.dictate": "Dicter vocalement",
             "shortcuts.history_prev": "Historique précédent", "shortcuts.history_next": "Historique suivant",
             "shortcuts.web": "Interface web",
             "shortcuts.web_send": "Envoyer le message",
@@ -8399,7 +8400,7 @@ def create_wrapper_html(
             "shortcuts.title": "键盘快捷键",
             "shortcuts.copy": "复制所选内容", "shortcuts.copy_hint": "按住 Shift 并选择",
             "shortcuts.interrupt": "中断命令", "shortcuts.paste": "粘贴（Chrome）",
-            "shortcuts.menu": "菜单与选项", "shortcuts.model": "更改模型",
+            "shortcuts.menu": "菜单与选项", "shortcuts.model": "更改模型", "shortcuts.dictate": "语音听写",
             "shortcuts.history_prev": "上一条历史", "shortcuts.history_next": "下一条历史",
             "shortcuts.web": "网页界面",
             "shortcuts.web_send": "发送消息",

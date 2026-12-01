@@ -54,6 +54,7 @@
     "paste": "Coller (Chrome)",
     "menu": "Menu et options",
     "model": "Changer de modèle",
+    "dictate": "Dicter vocalement",
     "history_prev": "Historique précédent",
     "history_next": "Historique suivant"
   },
@@ -92,12 +93,12 @@
   },
   "terms": {
     "title": "Conditions d'utilisation — UFVAI",
-    "accept_label": "J'ai lu et j'accepte les Conditions d'utilisation et la licence MIT",
+    "accept_label": "J'ai lu et j'accepte les Conditions d'utilisation et la licence MIT (usage non commercial)",
     "analytics_label": "Optionnel : autoriser les statistiques d'utilisation anonymes",
     "btn_accept": "Accepter et commencer",
     "btn_decline": "Refuser",
     "declined": "Vous avez refusé les conditions d'utilisation.",
-    "license_link": "Licence MIT (GitHub)"
+    "license_link": "Licence MIT — usage non commercial (GitHub)"
   },
   "memory": {
     "title": "Mémoire UFVAI",

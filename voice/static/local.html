@@ -159,9 +159,15 @@ document.getElementById('restartBtn').onclick=()=>{logEl.innerHTML='';cmdBuffer=
 function startChat(){document.getElementById('dlPanel').style.display='none';
   orb.style.display='grid';document.getElementById('composer').style.display='flex';
   document.getElementById('restartBtn').style.display='';
-  stateEl.textContent='Fale ou digite sobre seu trabalho.';
-  sendText('Olá! Quero montar um comando para o UFVAI.',true);}
-orb.onclick=async()=>{if(busy)return;if(recording){mediaRecorder.stop();return;}
+  stateEl.textContent='Ouvindo — fale sobre seu trabalho.';
+  sendText('Olá! Quero montar um comando para o UFVAI.',true);
+  // Ditado automático após escolher o LFM3-Omni: não exige clique na orbe.
+  setTimeout(startDictation,600);}
+async function startDictation(){
+  if(busy)return;
+  if(recording){if(mediaRecorder)mediaRecorder.stop();return;}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    stateEl.textContent='Microfone indisponível neste navegador.';return;}
   try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     mediaRecorder=new MediaRecorder(stream);audioChunks=[];
     mediaRecorder.ondataavailable=e=>audioChunks.push(e.data);
@@ -170,9 +176,11 @@ orb.onclick=async()=>{if(busy)return;if(recording){mediaRecorder.stop();return;}
       stateEl.textContent='Transcrevendo…';
       try{const d=await(await fetch(ufvaiVoiceBase+'/api/transcribe',{method:'POST',body:fd})).json();
         if(d.text){log('user',d.text);sendText(d.text,true);}else if(d.error)log('sys','⚠️ '+d.error);}
-      catch{log('sys','Erro no áudio.');}stateEl.textContent='Toque para falar de novo.';};
-    mediaRecorder.start();recording=true;setOrb(true);stateEl.textContent='Ouvindo… toque para parar';}
-  catch(e){stateEl.textContent='Microfone bloqueado: '+e.message;}};
+      catch{log('sys','Erro no áudio.');}stateEl.textContent='Ouvindo — fale sobre seu trabalho';};
+    mediaRecorder.start();recording=true;setOrb(true);
+    stateEl.textContent='Ouvindo — fale sobre seu trabalho';}
+  catch(e){stateEl.textContent='Microfone bloqueado: '+e.message;}}
+orb.onclick=startDictation;
 checkModel();
 </script>
 </body>

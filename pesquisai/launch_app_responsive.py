@@ -898,6 +898,7 @@ def create_wrapper_html(terminal_url: str, drive_url: str) -> str:
         <div class="shortcut-row"><span data-i18n="shortcuts.paste">Colar (Chrome)</span><span class="shortcut-key">Ctrl+Shift+V</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.menu">Menu e opções</span><span class="shortcut-key">Ctrl+P</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.model">Alterar modelo</span><span class="shortcut-key">Ctrl+X m</span></div>
+        <div class="shortcut-row"><span data-i18n="shortcuts.dictate">Ditar com a voz</span><span class="shortcut-key">Ctrl+M</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.history_prev">Histórico anterior</span><span class="shortcut-key">↑</span></div>
         <div class="shortcut-row"><span data-i18n="shortcuts.history_next">Histórico seguinte</span><span class="shortcut-key">↓</span></div>
       </div>
@@ -2644,7 +2645,7 @@ def create_wrapper_html(terminal_url: str, drive_url: str) -> str:
             "shortcuts.title": "Atalhos de Teclado",
             "shortcuts.copy": "Copiar seleção", "shortcuts.copy_hint": "Segure o Shift e selecione",
             "shortcuts.interrupt": "Interromper comando", "shortcuts.paste": "Colar (Chrome)",
-            "shortcuts.menu": "Menu e opções", "shortcuts.model": "Alterar modelo",
+            "shortcuts.menu": "Menu e opções", "shortcuts.model": "Alterar modelo", "shortcuts.dictate": "Ditar com a voz",
             "shortcuts.history_prev": "Histórico anterior", "shortcuts.history_next": "Histórico seguinte",
             "theme.toggle": "Alternar tema", "theme.light": "Tema claro (UI + terminal)",
             "theme.dark": "Tema escuro (UI + terminal)",
@@ -2716,7 +2717,7 @@ def create_wrapper_html(terminal_url: str, drive_url: str) -> str:
             "shortcuts.title": "Keyboard Shortcuts",
             "shortcuts.copy": "Copy selection", "shortcuts.copy_hint": "Hold Shift and select",
             "shortcuts.interrupt": "Interrupt command", "shortcuts.paste": "Paste (Chrome)",
-            "shortcuts.menu": "Menu and options", "shortcuts.model": "Change model",
+            "shortcuts.menu": "Menu and options", "shortcuts.model": "Change model", "shortcuts.dictate": "Dictate by voice",
             "shortcuts.history_prev": "Previous history", "shortcuts.history_next": "Next history",
             "theme.toggle": "Toggle theme", "theme.light": "Light theme (UI + terminal)",
             "theme.dark": "Dark theme (UI + terminal)",
@@ -2788,7 +2789,7 @@ def create_wrapper_html(terminal_url: str, drive_url: str) -> str:
             "shortcuts.title": "Atajos de Teclado",
             "shortcuts.copy": "Copiar selección", "shortcuts.copy_hint": "Mantenga Shift y seleccione",
             "shortcuts.interrupt": "Interrumpir comando", "shortcuts.paste": "Pegar (Chrome)",
-            "shortcuts.menu": "Menú y opciones", "shortcuts.model": "Cambiar modelo",
+            "shortcuts.menu": "Menú y opciones", "shortcuts.model": "Cambiar modelo", "shortcuts.dictate": "Dictar con la voz",
             "shortcuts.history_prev": "Historial anterior", "shortcuts.history_next": "Historial siguiente",
             "theme.toggle": "Alternar tema", "theme.light": "Tema claro (UI + terminal)",
             "theme.dark": "Tema oscuro (UI + terminal)",
@@ -2860,7 +2861,7 @@ def create_wrapper_html(terminal_url: str, drive_url: str) -> str:
             "shortcuts.title": "Raccourcis clavier",
             "shortcuts.copy": "Copier la sélection", "shortcuts.copy_hint": "Maintenez Shift et sélectionnez",
             "shortcuts.interrupt": "Interrompre la commande", "shortcuts.paste": "Coller (Chrome)",
-            "shortcuts.menu": "Menu et options", "shortcuts.model": "Changer de modèle",
+            "shortcuts.menu": "Menu et options", "shortcuts.model": "Changer de modèle", "shortcuts.dictate": "Dicter vocalement",
             "shortcuts.history_prev": "Historique précédent", "shortcuts.history_next": "Historique suivant",
             "theme.toggle": "Basculer le thème", "theme.light": "Thème clair (UI + terminal)",
             "theme.dark": "Thème sombre (UI + terminal)",

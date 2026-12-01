@@ -551,11 +551,17 @@ class _Handler(BaseHTTPRequestHandler):
                         return
                 except (urllib.error.URLError, OSError):
                     pass
+            # v0.7.12-fix: devolve a causa real (dependência faltante, processo
+            # morto, log) em vez de sempre culpar a pasta voice/.
+            detail = voice_autostart.last_error()
+            if not detail:
+                detail = "Verifique se a pasta voice/ está no projeto."
             self._json(
                 503,
                 {
                     "error": "O servidor de voz não pôde ser iniciado automaticamente. "
-                    "Verifique se a pasta voice/ está no projeto.",
+                    + detail,
+                    "log": str(voice_autostart.log_path()),
                 },
             )
 
