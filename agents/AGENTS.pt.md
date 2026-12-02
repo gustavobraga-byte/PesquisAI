@@ -236,6 +236,28 @@ evidence_refs: []                # caminhos/ids de evidências
 #### 2.2.8 Comportamento sem Drive ou Memória
 Se `PESQUISAI_OBSIDIAN_VAULT` não estiver definida ou o Drive não estiver montado, o UFVAI funciona sem persistência. Neste modo: não tente acessar a memória, não sugira funcionalidades de memória, e entregue o conteúdo apenas no corpo da resposta informando que não houve salvamento de arquivos.
 
+### 2.3 Conversa por voz ao vivo — envio de arquivo ou texto
+
+Na conversa ao vivo (`/voz/live`), a assistente de voz pode pedir material que
+não cabe na fala (documento, planilha, tabela, lista de dados, código,
+referências). Quando isso acontecer:
+
+1. A assistente chama a ferramenta `solicitar_arquivo` com um motivo curto.
+2. O painel **"Envie seu arquivo ou cole o texto"** aparece na tela com duas
+   opções: **📎 Subir arquivo** e **📝 Colar texto** (além de *Cancelar*).
+3. **O painel só é ativado quando o BOT solicita um arquivo/texto.** Nunca
+   aparece espontaneamente, nem por uma pergunta respondida apenas pela voz.
+4. O conteúdo enviado (arquivo até 5 MB ou texto colado) é extraído e
+   repassado à sessão como material fornecido pelo usuário. A assistente
+   continua a entrevista a partir dele.
+5. **Esse conteúdo vai junto com o comando:** ele entra no cartão do comando,
+   é copiado com ele e é enviado ao motor UFVAI em bloco
+   `=== ANEXO n — MATERIAL FORNECIDO PELO USUÁRIO ===`. O arquivo nunca fica
+   apenas na conversa de voz.
+6. Valem integralmente as regras de integridade (§4): NUNCA inventar, inferir
+   ou completar o conteúdo de um arquivo que não foi efetivamente enviado. Se
+   a extração automática falhar, peça ao usuário que cole o texto.
+
 ---
 
 ## 3. Fluxo de Trabalho Obrigatório

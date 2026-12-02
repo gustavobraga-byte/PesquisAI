@@ -62,6 +62,31 @@ já está em execução e que basta aguardar e conferir os resultados na pasta
 **PesquisAI do Google Drive**. O mesmo aviso aparece na tela via evento
 `final_status`, mesmo que a fala seja interrompida.
 
+### Envio de arquivo ou texto (quando a assistente pedir)
+
+Se a entrevista exigir um material que não pode ser falado (planilha,
+documento, tabela, lista de dados, código), a assistente chama a ferramenta
+`solicitar_arquivo`. Só então aparece, na tela, o painel **"Envie seu arquivo
+ou cole o texto"**, com os botões **📎 Subir arquivo** e **📝 Colar texto**.
+O painel **nunca** aparece espontaneamente — ele depende do pedido explícito
+do bot (evento `request_file`).
+
+- Arquivos até **5 MB**: o navegador lê o conteúdo e o envia pelo WebSocket;
+  o servidor extrai texto de `.txt/.csv/.json/.md`, `.pdf`, `.docx` e
+  `.xlsx/.xlsm` (extratores opcionais) e repassa ao Gemini como material do
+  usuário. Se a extração falhar, a assistente pede para colar o texto — nunca
+  inventa conteúdo.
+- Texto colado: enviado diretamente como `texto-colar.txt`.
+- O conteúdo é truncado em 60.000 caracteres para caber na sessão ao vivo.
+- **O material vai junto com o comando:** ao apresentar/executar o comando, o
+  servidor anexa cada arquivo/texto em um bloco
+  `=== ANEXO n — MATERIAL FORNECIDO PELO USUÁRIO ===`. Esse texto é o que
+  aparece no cartão, o que é copiado para a área de transferência e o que é
+  enviado ao motor UFVAI (`bridge.ask`) — inclusive em `consultar_ufvai`.
+  O anexo nunca fica restrito à conversa com a assistente de voz.
+- O botão *Cancelar* apenas fecha o painel e avisa a assistente, sem enviar
+  nenhum dado.
+
 ## Fine-tuning
 
 O script `finetune/train.py` aplica adaptadores **LoRA** no backbone de linguagem.

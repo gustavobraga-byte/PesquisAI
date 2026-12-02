@@ -79,6 +79,19 @@ SYSTEM_INSTRUCTION = (
     "10. NÃO invente dados, estatísticas nem referências. Se o usuário pedir "
     "para EXECUTAR a pesquisa antes de montar o comando, use a ferramenta "
     "consultar_ufvai.\n"
+    "10b. Se você precisar que o usuário forneça um ARQUIVO ou um TEXTO que "
+    "não dá para falar (documento, planilha, tabela, lista de dados, código, "
+    "arquivo de referências), chame a ferramenta solicitar_arquivo com um "
+    "motivo CURTO em português. Isso habilita na tela os botões 'Subir arquivo' "
+    "e 'Colar texto'. NÃO chame essa ferramenta a menos que você esteja, de fato, "
+    "pedindo um arquivo ou texto ao usuário — para todo o resto, continue "
+    "falando normalmente. Se o usuário disser que tem um arquivo, planilha ou "
+    "documento, chame solicitar_arquivo na hora para que ele possa enviar. "
+    "Depois do envio, o conteúdo chega como uma mensagem dele: use-o como dado "
+    "fornecido e continue a entrevista. NUNCA invente o conteúdo de um arquivo "
+    "que não foi enviado. O sistema anexa automaticamente esse conteúdo ao "
+    "COMANDO final enviado ao UFVAI — por isso, mencione no comando o nome do "
+    "arquivo e o que deve ser feito com ele.\n"
     "11. DEPOIS que a ferramenta executar_comando confirmar o envio, você DEVE "
     "dizer ao usuário em VOZ, como última fala da entrevista, exatamente esta "
     "mensagem (com suas próprias palavras, mas com o mesmo sentido): 'Pronto — "
@@ -169,6 +182,104 @@ EXECutar_COMANDO_TOOL = {
     },
 }
 
+SOLICITAR_ARQUIVO_TOOL = {
+    "name": "solicitar_arquivo",
+    "description": (
+        "Habilita na tela do usuário a opção de SUBIR UM ARQUIVO ou COLAR UM "
+        "TEXTO. Chame SOMENTE quando você estiver pedindo ao usuário que "
+        "forneça um arquivo ou um texto que não pode ser dito em voz "
+        "(documento, planilha, tabela, lista de dados, código, referências). "
+        "NÃO chame para perguntas comuns respondidas pela fala. Depois de "
+        "chamar, AGUARDE: o conteúdo enviado chega como mensagem do usuário."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "motivo": {
+                "type": "string",
+                "description": (
+                    "Frase curta em português dizendo o que o usuário deve "
+                    "enviar (ex.: 'Envie a planilha de dados ou cole as linhas "
+                    "da tabela')."
+                ),
+            }
+        },
+        "required": ["motivo"],
+    },
+}
+
+# Extensões lidas como texto puro; demais formatos tentam extratores opcionais.
+TEXT_EXTENSIONS = {
+    ".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml",
+    ".log", ".py", ".sql", ".html", ".htm", ".tex", ".ini", ".toml", ".rtf",
+}
+MAX_ATTACHMENT_CHARS = 60_000
+
+
+def extract_attachment_text(filename: str, data: bytes) -> str:
+    """Extrai texto de um anexo enviado pelo painel da conversa ao vivo.
+
+    Never fabrica conteúdo: se nenhum extrator estiver disponível, devolve uma
+    mensagem explícita pedindo ao usuário que cole o texto.
+    """
+    import io
+    import tempfile
+    from pathlib import Path
+
+    ext = Path(filename).suffix.lower()
+    try:
+        if ext in TEXT_EXTENSIONS or not ext:
+            return data.decode("utf-8", errors="replace")
+        if ext == ".pdf":
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader
+            reader = PdfReader(io.BytesIO(data))
+            return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+        if ext == ".docx":
+            from docx import Document
+
+            doc = Document(io.BytesIO(data))
+            partes = [p.text for p in doc.paragraphs]
+            for tabela in doc.tables:
+                for linha in tabela.rows:
+                    partes.append(" | ".join(c.text for c in linha.cells))
+            return "\n".join(partes)
+        if ext in (".xlsx", ".xlsm"):
+            from openpyxl import load_workbook
+
+            wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            partes: list[str] = []
+            for ws in wb.worksheets:
+                partes.append(f"# Planilha: {ws.title}")
+                for linha in ws.iter_rows(values_only=True):
+                    valores = ["" if v is None else str(v) for v in linha]
+                    if any(valores):
+                        partes.append(" | ".join(valores))
+            wb.close()
+            return "\n".join(partes)
+        # Último recurso: markitdown (se instalado no ambiente).
+        try:
+            from markitdown import MarkItDown
+
+            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+                tmp.write(data)
+                tmp_path = Path(tmp.name)
+            try:
+                return MarkItDown().convert(str(tmp_path)).text_content or ""
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001 — extrator opcional
+            pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Falha ao extrair texto de %s: %s", filename, exc)
+    return (
+        f"[Não foi possível extrair o conteúdo de '{filename}' "
+        f"({ext or 'sem extensão'}, {len(data)} bytes). O arquivo foi recebido, "
+        "mas não pôde ser lido automaticamente. Peça ao usuário que cole o texto.]"
+    )
+
 
 class LiveSession:
     """Uma sessão de conversa ao vivo navegador ↔ Gemini ↔ UFVAI."""
@@ -188,6 +299,10 @@ class LiveSession:
         self.current_command = ""
         self.approval_asked = False
         self.user_approved = False
+        # Painel de arquivo/texto: só é aberto quando o bot pede (tool call).
+        self.awaiting_attachment = False
+        # Material fornecido pelo usuário — vai ANEXADO ao comando final.
+        self.attachments: list[dict] = []
 
     async def run(self):
         config = types.LiveConnectConfig(
@@ -205,7 +320,8 @@ class LiveSession:
             tools=[
                 types.Tool(function_declarations=[
                     UFVAI_TOOL, LISTAR_MODELOS_TOOL,
-                    APRESENTAR_COMANDO_TOOL, EXECutar_COMANDO_TOOL
+                    APRESENTAR_COMANDO_TOOL, EXECutar_COMANDO_TOOL,
+                    SOLICITAR_ARQUIVO_TOOL,
                 ])
             ],
             input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -293,10 +409,90 @@ class LiveSession:
                             data=chunk, mime_type="audio/pcm;rate=16000"
                         )
                     )
+                elif kind in ("attachment", "file"):
+                    await self._receive_attachment(session, msg)
                 elif kind == "close":
                     break
         except Exception as exc:  # noqa: BLE001
             logger.info("Upstream encerrado: %s", exc)
+
+    async def _receive_attachment(self, session, msg):
+        """Arquivo enviado pelo painel da UI → conteúdo textual → Gemini Live."""
+        filename = str(msg.get("filename") or "arquivo")
+        mime = str(msg.get("mime") or "")
+        texto = msg.get("text")
+        if texto is None:
+            try:
+                dados = base64.b64decode(msg.get("data") or "")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Base64 inválido no anexo %s: %s", filename, exc)
+                dados = b""
+            texto = extract_attachment_text(filename, dados)
+        texto = str(texto)
+        logger.info("Anexo recebido: %s (%d caracteres)", filename, len(texto))
+        self.awaiting_attachment = False
+        # O navegador já registra o envio como turno do usuário na tela.
+        truncado = len(texto) > MAX_ATTACHMENT_CHARS
+        if truncado:
+            texto = texto[:MAX_ATTACHMENT_CHARS]
+        self.attachments.append({
+            "filename": filename, "mime": mime, "text": texto,
+            "truncated": truncado,
+        })
+        await self._send_json({
+            "type": "attachment_received",
+            "filename": filename,
+            "chars": len(texto),
+            "attached_to_command": True,
+            "attachments": [a["filename"] for a in self.attachments],
+        })
+        conteudo = (
+            "O usuário enviou este conteúdo pelo painel de arquivo/texto da "
+            f"conversa ao vivo (nome: {filename}; tipo: {mime or 'texto'}). "
+            "Trate-o como material fornecido pelo usuário — não o invente, não "
+            "o altere e continue a entrevista normalmente.\n\n"
+            "--- INÍCIO DO CONTEÚDO DO USUÁRIO ---\n"
+            f"{texto}\n"
+            "--- FIM DO CONTEÚDO DO USUÁRIO ---"
+            + ("\n[Conteúdo truncado pelo limite de tamanho da sessão.]" if truncado else "")
+        )
+        await session.send_client_content(
+            turns=types.Content(
+                role="user", parts=[types.Part(text=conteudo)]
+            ),
+            turn_complete=True,
+        )
+
+    def _command_with_attachments(self, comando: str, tipo: str = "comando") -> str:
+        """Anexa ao comando todo material enviado pelo usuário na voz.
+
+        É este texto — e não apenas o comando falado — que vai para a área de
+        transferência e para o motor UFVAI. Assim o arquivo NUNCA se perde
+        entre a entrevista e a execução.
+        """
+        # Evita duplicar se o modelo devolver o comando já anexado.
+        if not self.attachments or "MATERIAL FORNECIDO PELO USUÁRIO" in comando:
+            return comando
+        blocos = []
+        for i, anexo in enumerate(self.attachments, 1):
+            aviso = ("\n[Conteúdo truncado para caber na sessão.]"
+                     if anexo.get("truncated") else "")
+            blocos.append(
+                f"=== ANEXO {i} — MATERIAL FORNECIDO PELO USUÁRIO ===\n"
+                f"Nome: {anexo['filename']}\n"
+                f"Tipo: {anexo.get('mime') or 'texto'}\n"
+                f"Conteúdo integral (use como dado fornecido; não invente nada):\n"
+                f"{anexo['text']}{aviso}\n"
+                f"=== FIM DO ANEXO {i} ==="
+            )
+        return (
+            comando.rstrip()
+            + "\n\n"
+            + f"O usuário enviou o(s) seguinte(s) arquivo(s)/texto(s) junto com "
+              f"este {tipo}. Use esse material na execução e NÃO invente nem "
+              "complete nenhum dado dele.\n\n"
+            + "\n\n".join(blocos)
+        )
 
     async def _downstream(self, session):
         """Gemini → navegador, em loop contínuo de turnos.
@@ -366,16 +562,45 @@ class LiveSession:
             args = fc.args or {}
             if fc.name == "apresentar_comando":
                 comando = args.get("comando", "")
-                self.current_command = comando
+                # O que aparece na tela já é exatamente o que será executado,
+                # incluindo o material enviado pelo usuário.
+                comando_exibido = self._command_with_attachments(comando)
+                self.current_command = comando_exibido
                 self.cmd_presented = True
-                logger.info("Comando apresentado via tool (tamanho %d).", len(comando))
+                logger.info("Comando apresentado via tool (tamanho %d, anexos %d).",
+                            len(comando_exibido), len(self.attachments))
                 await self._send_json({
-                    "type": "show_command", "command": comando,
+                    "type": "show_command", "command": comando_exibido,
                 })
                 responses.append(
                     types.FunctionResponse(
                         name=fc.name, id=fc.id,
-                        response={"ok": True, "message": "Comando exibido na tela do usuário. Agora pergunte por voz se está aprovado."},
+                        response={"ok": True, "message": (
+                            "Comando exibido na tela do usuário, com o conteúdo "
+                            "dos arquivos/textos que ele enviou anexado ao final. "
+                            "Agora pergunte por voz se está aprovado."
+                        )},
+                    )
+                )
+            elif fc.name == "solicitar_arquivo":
+                # O painel SÓ aparece aqui: quando o bot pede arquivo/texto.
+                motivo = args.get("motivo") or "Envie o arquivo ou cole o texto."
+                self.awaiting_attachment = True
+                logger.info("Painel de arquivo/texto solicitado pelo bot: %s", motivo)
+                await self._send_json({
+                    "type": "request_file", "message": str(motivo),
+                })
+                responses.append(
+                    types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={
+                            "ok": True,
+                            "instrucao": (
+                                "O painel 'Subir arquivo / Colar texto' foi aberto na "
+                                "tela do usuário. AGUARDE o envio sem falar mais nada; "
+                                "quando o conteúdo chegar, use-o e continue a entrevista."
+                            ),
+                        },
                     )
                 )
             elif fc.name == "listar_modelos":
@@ -395,7 +620,10 @@ class LiveSession:
                     )
                 )
             elif fc.name == "executar_comando":
-                comando = args.get("comando", "")
+                # O material do usuário VAI JUNTO: é este texto que o navegador
+                # copia e que o motor UFVAI recebe.
+                comando = self._command_with_attachments(args.get("comando", ""))
+                self.current_command = comando
                 modelo = args.get("modelo") or {}
                 # BLOQUEIO: exige que o comando tenha sido apresentado e que o
                 # usuário tenha confirmado por voz antes de executar.
@@ -456,7 +684,10 @@ class LiveSession:
                         name=fc.name, id=fc.id,
                         response={
                             "result": (
-                                "Comando copiado e enviado ao UFVAI. "
+                                "Comando copiado e enviado ao UFVAI"
+                                + (f", com {len(self.attachments)} arquivo(s)/texto(s) "
+                                   "anexado(s) pelo usuário" if self.attachments else "")
+                                + ". "
                                 "DIGA ao usuário em VOZ, agora, a mensagem final: "
                                 "'Pronto — seu comando já está em execução no UFVAI. "
                                 "É só aguardar e conferir os resultados na pasta "
@@ -468,7 +699,9 @@ class LiveSession:
                     )
                 )
             elif fc.name == "consultar_ufvai":
-                pergunta = args.get("pergunta", "")
+                pergunta = self._command_with_attachments(
+                    args.get("pergunta", ""), tipo="pedido"
+                )
                 await self._send_json(
                     {"type": "tool", "name": fc.name, "status": "running"}
                 )

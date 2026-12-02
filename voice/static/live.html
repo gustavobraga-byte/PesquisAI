@@ -22,6 +22,17 @@
   #resultBox h3 { color:var(--accent); font-size:.86rem; margin-bottom:.5rem; }
   #modelNote { display:none; margin-top:.7rem; padding:.6rem .9rem; border-radius:var(--radius-sm);
                background:var(--accent-dim); color:var(--ink); font-size:.83rem; }
+  /* Painel de arquivo/texto — aparece SOMENTE quando o bot pede (request_file). */
+  #fileCard { display:none; width:100%; margin-top:1.2rem; padding:1.2rem; }
+  #fileCard h2 { color:var(--accent); font-size:.95rem; margin-bottom:.35rem; }
+  #fileHint { color:var(--ink-muted); font-size:.86rem; margin-bottom:.9rem; }
+  .file-options { margin-bottom:0; }
+  #fileInput { display:none; }
+  #pasteBox { display:none; margin-top:.9rem; }
+  #pasteText { width:100%; min-height:110px; resize:vertical; padding:.7rem .8rem;
+               border-radius:var(--radius-sm); border:1px solid var(--line);
+               background:var(--surface-2, var(--surface)); color:var(--ink);
+               font-family:inherit; font-size:.86rem; }
 </style>
 </head>
 <body>
@@ -53,6 +64,24 @@
     </div>
   </div>
 
+  <!-- Só é exibido quando a assistente chama a ferramenta solicitar_arquivo. -->
+  <div id="fileCard" class="card">
+    <h2>Envie seu arquivo ou cole o texto</h2>
+    <div id="fileHint"></div>
+    <div class="row file-options">
+      <button class="btn secondary" id="uploadBtn">📎 Subir arquivo</button>
+      <button class="btn secondary" id="pasteBtn">📝 Colar texto</button>
+      <button class="btn secondary" id="cancelFileBtn">Cancelar</button>
+    </div>
+    <input type="file" id="fileInput">
+    <div id="pasteBox">
+      <textarea id="pasteText" placeholder="Cole aqui o conteúdo do seu documento, tabela ou lista…"></textarea>
+      <div class="row" style="margin-top:.6rem;margin-bottom:0">
+        <button class="btn confirm" id="sendPasteBtn">Enviar texto</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modelNote"></div>
   <div id="executeStatus"></div>
   <div id="resultBox" class="card">
@@ -67,6 +96,8 @@ document.getElementById('header').innerHTML = ufvaiHeader('Conversa');
 const orb=document.getElementById('orb'), stateEl=document.getElementById('state'), logEl=document.getElementById('log');
 let ws,audioCtx,micStream,workletNode,micActive=false,connected=false,muted=false,playCtx,playTime=0;
 let currentAssistant=null,cmdBuffer='',cmdShown=false,awaitingConfirm=false;
+// Trava: o painel de arquivo/texto só existe depois que o BOT pede (request_file).
+let fileRequested=false;
 
 function log(role,text){const d=document.createElement('div');d.className='turn '+role;
   d.textContent=text;logEl.appendChild(d);d.scrollIntoView({behavior:'smooth'});return d;}
@@ -117,6 +148,51 @@ async function copyAndApprove(text){
 function sendText(t,silent){if(!t.trim()||!connected)return;if(!silent)log('user',t);
   ws.send(JSON.stringify({type:'text',text:t}));}
 
+/* ── Painel de arquivo / texto (ativado só por solicitação do bot) ── */
+function arrayBufferToBase64(buf){
+  const bytes=new Uint8Array(buf);let bin='';const chunk=0x8000;
+  for(let i=0;i<bytes.length;i+=chunk)bin+=String.fromCharCode(...bytes.subarray(i,i+chunk));
+  return btoa(bin);
+}
+function hideFileCard(){
+  fileRequested=false;
+  document.getElementById('fileCard').style.display='none';
+  document.getElementById('pasteBox').style.display='none';
+  document.getElementById('pasteText').value='';
+  document.getElementById('fileInput').value='';
+}
+function sendAttachment(payload,label){
+  if(!fileRequested||!connected)return;
+  log('user',label);hideFileCard();
+  ws.send(JSON.stringify(payload));
+}
+document.getElementById('uploadBtn').onclick=()=>document.getElementById('fileInput').click();
+document.getElementById('fileInput').onchange=async e=>{
+  const f=e.target.files&&e.target.files[0];if(!f||!fileRequested)return;
+  if(f.size>5*1024*1024){log('sys','⚠️ Arquivo acima de 5 MB. Use um arquivo menor ou cole o texto.');return;}
+  try{
+    const buf=await f.arrayBuffer();
+    sendAttachment({type:'attachment',filename:f.name,mime:f.type||'',
+      data:arrayBufferToBase64(buf)},'📎 '+f.name);
+  }catch(err){log('sys','⚠️ Não foi possível ler o arquivo: '+err.message);}
+};
+document.getElementById('pasteBtn').onclick=()=>{
+  if(!fileRequested)return;
+  const box=document.getElementById('pasteBox');
+  box.style.display=box.style.display==='block'?'none':'block';
+  if(box.style.display==='block')document.getElementById('pasteText').focus();
+};
+document.getElementById('sendPasteBtn').onclick=()=>{
+  if(!fileRequested)return;
+  const t=document.getElementById('pasteText').value.trim();
+  if(!t){log('sys','Cole algum texto antes de enviar.');return;}
+  sendAttachment({type:'attachment',filename:'texto-colar.txt',mime:'text/plain',text:t},
+    '📝 Texto colado ('+t.length+' caracteres)');
+};
+document.getElementById('cancelFileBtn').onclick=()=>{
+  hideFileCard();sendText('Não vou enviar arquivo nem texto; podemos continuar de outra forma.',true);
+};
+
 document.getElementById('copyBtn').onclick=async()=>{
   await navigator.clipboard.writeText(document.getElementById('cmdText').textContent);
   document.getElementById('copyBtn').textContent='Copiado';setTimeout(()=>document.getElementById('copyBtn').textContent='Copiar',2000);};
@@ -128,6 +204,7 @@ document.getElementById('muteBtn').onclick=e=>{muted=!muted;
   e.target.textContent=muted?'Ativar voz':'Silenciar voz';if(muted)stopPlayback();};
 document.getElementById('restartBtn').onclick=()=>{
   if(ws)ws.close();logEl.innerHTML='';cmdBuffer='';cmdShown=false;awaitingConfirm=false;
+  hideFileCard();
   document.getElementById('cmdCard').style.display='none';
   document.getElementById('resultBox').style.display='none';
   document.getElementById('executeStatus').style.display='none';
@@ -162,6 +239,22 @@ async function connect(){
       document.getElementById('cmdCard').style.display='block';
       document.getElementById('cmdCard').scrollIntoView({behavior:'smooth'});
       log('sys','Comando pronto — confirme por voz se deseja executar.');}
+    else if(m.type==='request_file'){
+      // Único lugar que ativa o painel: o bot pediu arquivo/texto.
+      fileRequested=true;
+      document.getElementById('fileHint').textContent=m.message||'Escolha como deseja enviar.';
+      document.getElementById('pasteBox').style.display='none';
+      document.getElementById('fileInput').value='';
+      document.getElementById('fileCard').style.display='block';
+      document.getElementById('fileCard').scrollIntoView({behavior:'smooth'});
+      log('sys','A assistente pediu um arquivo ou texto — use os botões acima.');
+    }
+    else if(m.type==='attachment_received'){
+      stateEl.textContent='Arquivo recebido — aguardando a assistente';
+      if(m.attached_to_command)
+        log('sys','Conteúdo anexado ao comando final que será enviado ao UFVAI.'
+          +((m.attachments&&m.attachments.length>1)?' Anexos: '+m.attachments.join(', '):''));
+    }
     else if(m.type==='models'){
       const titulos=(m.models||[]).slice(0,6).map(x=>x.name+(x.free?' (grátis)':'')).join(', ');
       log('sys','Modelos disponíveis: '+titulos);}
