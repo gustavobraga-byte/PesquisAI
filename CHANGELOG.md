@@ -17,6 +17,17 @@
 - **Aviso no envio:** a voz informa que o usuário pode **fechar a janela e
   acompanhar no UFVAI** ou continuar conversando e recebendo atualizações; a
   conversa não é mais encerrada após o comando.
+- **Atualização sem bump (04/12/2026):** o despacho do comando passou a ser
+  **não bloqueante** (`UFVAIBridge.dispatch` + `wait_result` em segundo plano).
+  Antes, `await bridge.ask()` fazia polling de até 180 s dentro de
+  `_handle_tool_call`, atrasando a `FunctionResponse` e congelando a conversa —
+  o usuário ouvia a frase de envio tarde ou não a ouvia. Agora a `FunctionResponse`
+  volta **na hora**, o modelo fala a mensagem da regra 11 e a conversa continua.
+  `_coletar_resultado` avisa a tela e narra a conclusão; `consultar_ufvai`
+  também deixou de bloquear. O monitor só começa a narrar após ~45 s para não
+  falar em cima da mensagem de envio. Ajustes vão para a **fila do assistente
+  UFVAI** (`session.inbox.enqueued`), sem interromper o turno em andamento.
+  Falha de turno no downstream não encerra mais a sessão.
 - **`bridge.py`:** `andamento()` monta um resumo factual com `webapi.session`,
   `messages` e `pending_permissions`; `enqueue()` falha fechado sem motor.
 - **`AGENTS.md`:** nova **Regra Absoluta 7** — Drive é sempre primário;
