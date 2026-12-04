@@ -93,12 +93,24 @@ SYSTEM_INSTRUCTION = (
     "COMANDO final enviado ao UFVAI — por isso, mencione no comando o nome do "
     "arquivo e o que deve ser feito com ele.\n"
     "11. DEPOIS que a ferramenta executar_comando confirmar o envio, você DEVE "
-    "dizer ao usuário em VOZ, como última fala da entrevista, exatamente esta "
-    "mensagem (com suas próprias palavras, mas com o mesmo sentido): 'Pronto — "
-    "seu comando já está em execução no UFVAI. É só aguardar e conferir os "
-    "resultados na pasta PesquisAI do seu Google Drive.' Fale com cordialidade, "
-    "sem termos técnicos, sem citar o conteúdo devolvido pela ferramenta e sem "
-    "dizer que o trabalho já terminou. Depois disso, encerre a conversa.\n"
+    "dizer ao usuário em VOZ, com as suas palavras e o mesmo sentido: 'Pronto — "
+    "seu comando já está em execução no UFVAI. Você pode fechar esta janela e "
+    "acompanhar tudo direto no UFVAI, ou continuar conversando comigo: vou "
+    "seguir te atualizando sobre o que está acontecendo no motor.' NÃO encerre "
+    "a conversa. NÃO diga que o trabalho terminou. Fale com cordialidade e sem "
+    "termos técnicos.\n"
+    "12. MODO ACOMPANHAMENTO (v0.7.13): depois do envio, a conversa CONTINUA. "
+    "O sistema envia periodicamente mensagens '[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI]'. "
+    "Ao recebê-las, narre em VOZ, em UMA frase curta, apenas o que o texto "
+    "informar — NUNCA invente progresso, arquivos, resultados ou percentuais. "
+    "Use a ferramenta consultar_andamento sempre que o usuário perguntar o que "
+    "está acontecendo.\n"
+    "13. Se o usuário detectar alguma alteração, correção ou necessidade durante "
+    "o acompanhamento, NUNCA execute nem enfileire nada diretamente: primeiro "
+    "repita por VOZ o ajuste entendido e PERGUNTE se está aprovado. Somente "
+    "depois de ele confirmar por voz, chame a ferramenta enfileirar_ajuste com "
+    "o comando revisado. A ferramenta BLOQUEIA qualquer envio sem confirmação. "
+    "Explique que o ajuste entrará na fila do próprio motor UFVAI.\n"
 )
 
 UFVAI_TOOL = {
@@ -157,8 +169,9 @@ EXECutar_COMANDO_TOOL = {
         "área de transferência do navegador e envia para o motor UFVAI rodar "
         "em uma sessão, usando o modelo escolhido pelo usuário. Chame SOMENTE "
         "após o usuário confirmar por voz/fala que o comando está aprovado. "
-        "Depois do retorno, fale a mensagem final de 'já em execução — confira "
-        "os resultados na pasta PesquisAI do Google Drive' (regra 11)."
+        "Depois do retorno, fale a mensagem da regra 11: o usuário pode "
+        "fechar a janela e acompanhar no UFVAI OU continuar conversando "
+        "recebendo atualizações. NÃO encerre a conversa (regra 12)."
     ),
     "parameters": {
         "type": "object",
@@ -205,6 +218,40 @@ SOLICITAR_ARQUIVO_TOOL = {
             }
         },
         "required": ["motivo"],
+    },
+}
+
+
+# ── v0.7.13 item 2 — acompanhamento do motor e fila com confirmação ─────
+CONSULTAR_ANDAMENTO_TOOL = {
+    "name": "consultar_andamento",
+    "description": (
+        "Consulta o estado REAL da sessão do motor UFVAI (ocupado/ocioso, "
+        "ferramentas em execução, permissões pendentes, última mensagem). "
+        "Use no modo acompanhamento e sempre que o usuário perguntar o que "
+        "está acontecendo. Devolve apenas o que as APIs do motor informaram."
+    ),
+    "parameters": {"type": "object", "properties": {}},
+}
+
+ENFILEIRAR_AJUSTE_TOOL = {
+    "name": "enfileirar_ajuste",
+    "description": (
+        "Coloca um COMANDO REVISADO na fila do próprio motor UFVAI, na mesma "
+        "sessão do comando original. Chame SOMENTE depois de: (a) apresentar "
+        "o ajuste ao usuário com apresentar_comando, (b) repeti-lo por voz e "
+        "(c) ouvir a CONFIRMAÇÃO explícita do usuário. O sistema BLOQUEIA o "
+        "envio sem essa confirmação. Nunca invente o conteúdo do ajuste."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "comando": {
+                "type": "string",
+                "description": "Comando revisado completo, em português.",
+            }
+        },
+        "required": ["comando"],
     },
 }
 
@@ -303,6 +350,11 @@ class LiveSession:
         self.awaiting_attachment = False
         # Material fornecido pelo usuário — vai ANEXADO ao comando final.
         self.attachments: list[dict] = []
+        # v0.7.13 — acompanhamento do motor após o envio do comando.
+        self.motor_sid = None
+        self.ajuste_pendente = ""
+        self.ajuste_aprovado = False
+        self._monitor_task = None
 
     async def run(self):
         config = types.LiveConnectConfig(
@@ -321,7 +373,8 @@ class LiveSession:
                 types.Tool(function_declarations=[
                     UFVAI_TOOL, LISTAR_MODELOS_TOOL,
                     APRESENTAR_COMANDO_TOOL, EXECutar_COMANDO_TOOL,
-                    SOLICITAR_ARQUIVO_TOOL,
+                    SOLICITAR_ARQUIVO_TOOL, CONSULTAR_ANDAMENTO_TOOL,
+                    ENFILEIRAR_AJUSTE_TOOL,
                 ])
             ],
             input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -390,6 +443,9 @@ class LiveSession:
                     if any(p in baixo for p in confirmacoes):
                         self.user_approved = True
                         logger.info("Usuário APROVOU o comando por voz.")
+                        if self.ajuste_pendente:
+                            self.ajuste_aprovado = True
+                            logger.info("Usuário APROVOU o ajuste para a fila do motor.")
                         await self._send_json({
                             "type": "user_approved", "message": "Aprovação recebida."
                         })
@@ -567,6 +623,12 @@ class LiveSession:
                 comando_exibido = self._command_with_attachments(comando)
                 self.current_command = comando_exibido
                 self.cmd_presented = True
+                # v0.7.13: no modo acompanhamento, um comando apresentado
+                # é um AJUSTE que exige NOVA confirmação antes da fila.
+                if self.motor_sid:
+                    self.ajuste_pendente = comando_exibido
+                    self.ajuste_aprovado = False
+                    self.user_approved = False
                 logger.info("Comando apresentado via tool (tamanho %d, anexos %d).",
                             len(comando_exibido), len(self.attachments))
                 await self._send_json({
@@ -663,13 +725,22 @@ class LiveSession:
                     "type": "final_status",
                     "message": (
                         "Pronto — seu comando já está em execução no UFVAI. "
-                        "É só aguardar e conferir os resultados na pasta "
-                        "PesquisAI do seu Google Drive."
+                        "Você pode fechar esta janela e acompanhar tudo direto "
+                        "no UFVAI, ou continuar conversando comigo: vou seguir "
+                        "te atualizando sobre o que está acontecendo no motor."
                     ),
                 })
                 loop = asyncio.get_running_loop()
+                # v0.7.13: sid real da sessão do motor + monitor de andamento.
+                self.motor_sid = await loop.run_in_executor(
+                    None, self.bridge.ensure_session
+                )
+                if self.motor_sid:
+                    self._monitor_task = asyncio.create_task(
+                        self._monitor_motor(session, self.motor_sid)
+                    )
                 resultado = await loop.run_in_executor(
-                    None, self.bridge.ask, comando, None, modelo or None
+                    None, self.bridge.ask, comando, self.motor_sid, modelo or None
                 )
                 await self._send_json({
                     "type": "command_result",
@@ -677,7 +748,7 @@ class LiveSession:
                 })
                 await self._send_json({
                     "type": "tool", "name": fc.name, "status": "done",
-                    "message": "Comando enviado ao UFVAI. Confira os resultados na pasta PesquisAI do seu Google Drive.",
+                    "message": "Comando enviado ao UFVAI. Feche a janela e acompanhe no UFVAI, ou continue conversando para receber atualizações.",
                 })
                 responses.append(
                     types.FunctionResponse(
@@ -688,16 +759,81 @@ class LiveSession:
                                 + (f", com {len(self.attachments)} arquivo(s)/texto(s) "
                                    "anexado(s) pelo usuário" if self.attachments else "")
                                 + ". "
-                                "DIGA ao usuário em VOZ, agora, a mensagem final: "
-                                "'Pronto — seu comando já está em execução no UFVAI. "
-                                "É só aguardar e conferir os resultados na pasta "
-                                "PesquisAI do seu Google Drive.' "
-                                "Não leia este texto técnico em voz alta."
+                                "DIGA ao usuário em VOZ, agora, a mensagem da "
+                                "regra 11: já em execução; ele pode FECHAR A "
+                                "JANELA e acompanhar no UFVAI OU continuar "
+                                "conversando recebendo atualizações. NÃO encerre "
+                                "a conversa e NÃO diga que terminou. Não leia "
+                                "este texto técnico em voz alta."
                             ),
                             "detalhe_interno": resultado[:400],
                         },
                     )
                 )
+            elif fc.name == "consultar_andamento":
+                sid = self.motor_sid
+                loop = asyncio.get_running_loop()
+                info = await loop.run_in_executor(None, self.bridge.andamento, sid)
+                resumo = str(info.get("resumo") or "")
+                await self._send_json({"type": "motor_update", "message": resumo})
+                responses.append(types.FunctionResponse(
+                    name=fc.name, id=fc.id,
+                    response={
+                        "ok": bool(info.get("ok")),
+                        "resumo": resumo,
+                        "instrucao": (
+                            "Narre em VOZ, em UMA frase curta, APENAS este resumo. "
+                            "Não invente progresso, arquivos, resultados ou números."
+                        ),
+                    },
+                ))
+            elif fc.name == "enfileirar_ajuste":
+                ajuste = str(args.get("comando") or "")
+                if not self.ajuste_pendente or not self.ajuste_aprovado or not ajuste:
+                    logger.warning("enfileirar_ajuste BLOQUEADO (sem confirmação do usuário).")
+                    await self._send_json({
+                        "type": "tool", "name": fc.name, "status": "blocked",
+                        "message": "Ajuste aguardando sua confirmação por voz.",
+                    })
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"ok": False, "erro": (
+                            "Envio BLOQUEADO. Antes de enfileirar, apresente o ajuste "
+                            "com apresentar_comando, repita-o por voz e PERGUNTE se "
+                            "está aprovado. Só chame esta ferramenta DEPOIS de ouvir "
+                            "a confirmação explícita do usuário."
+                        )},
+                    ))
+                    continue
+                loop = asyncio.get_running_loop()
+                res = await loop.run_in_executor(
+                    None, self.bridge.enqueue, ajuste, self.motor_sid
+                )
+                ok = bool(res.get("ok"))
+                await self._send_json({
+                    "type": "tool", "name": fc.name,
+                    "status": "done" if ok else "blocked",
+                    "message": ("Ajuste colocado na fila do motor UFVAI."
+                                if ok else ("Não foi possível enfileirar: "
+                                            + str(res.get("erro") or "erro desconhecido"))),
+                })
+                if ok:
+                    self.ajuste_pendente = ""
+                    self.ajuste_aprovado = False
+                responses.append(types.FunctionResponse(
+                    name=fc.name, id=fc.id,
+                    response={
+                        "ok": ok,
+                        "erro": res.get("erro") or "",
+                        "instrucao": (
+                            "Diga em VOZ, em uma frase curta, que o ajuste foi "
+                            "colocado na fila do próprio motor UFVAI e que você "
+                            "continua acompanhando. Não invente nada."
+                            if ok else "Explique em VOZ, sem inventar, que não foi "
+                                       "possível enfileirar e ofereça tentar de novo."
+                        ),
+                    },
+                ))
             elif fc.name == "consultar_ufvai":
                 pergunta = self._command_with_attachments(
                     args.get("pergunta", ""), tipo="pedido"
@@ -720,6 +856,55 @@ class LiveSession:
         if responses:
             await session.send_tool_response(function_responses=responses)
 
+
+
+    async def _monitor_motor(self, session, sid: str):
+        """v0.7.13 item 2: narra em voz o andamento REAL do motor.
+
+        Nao inventa nada: so repassa o resumo factual de UFVAIBridge.andamento().
+        Envia sempre o resumo para a tela (motor_update) e so injeta no modelo,
+        para ser FALADO, quando ha mudanca real e respeitando um intervalo
+        minimo — evita falas repetitivas e nao encerra a conversa.
+        """
+        intervalo = max(10, int(os.environ.get("UFVAI_LIVE_MONITOR_INTERVAL", "20")))
+        ultimo = ""
+        falou_em = 0.0
+        try:
+            while not self._closed:
+                await asyncio.sleep(intervalo)
+                if self._closed or not sid:
+                    return
+                loop = asyncio.get_running_loop()
+                info = await loop.run_in_executor(None, self.bridge.andamento, sid)
+                resumo = str(info.get("resumo") or "")
+                if not resumo:
+                    continue
+                await self._send_json({"type": "motor_update", "message": resumo})
+                agora = loop.time()
+                if resumo != ultimo and (agora - falou_em) >= max(45, intervalo * 2):
+                    falou_em = agora
+                    ultimo = resumo
+                    try:
+                        await session.send_client_content(
+                            turns=types.Content(
+                                role="user",
+                                parts=[types.Part(text=(
+                                    "[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI — "
+                                    "não é fala do usuário] " + resumo
+                                    + " | Narre APENAS isso em UMA frase curta, "
+                                      "em português, sem inventar nada e sem "
+                                      "fazer perguntas."
+                                ))],
+                            ),
+                            turn_complete=True,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("Nao foi possível narrar atualização: %s", exc)
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Monitor do motor encerrado: %s", exc)
+
     async def _send_json(self, payload: dict):
         if self._closed:
             return
@@ -731,6 +916,8 @@ class LiveSession:
 
     async def close(self):
         self._closed = True
+        if self._monitor_task and not self._monitor_task.done():
+            self._monitor_task.cancel()
         try:
             await self.ws.close()
         except Exception:  # noqa: BLE001

@@ -110,3 +110,31 @@ na próxima inicialização do servidor.
 - **Licença:** LFM Open License v1.0 (Liquid AI).
 - **Integridade:** o assistente de voz **não substitui** a validação humana.
   Todas as respostas científicas devem ser conferidas na interface principal.
+
+---
+
+## v0.7.13 — conversa ao vivo (04/12/2026)
+
+Itens implementados sobre a base 0.7.12 (GitHub `32901d8`):
+
+1. **Anti-eco independente de navegador** (`static/live.html`): além de
+   `echoCancellation`/`noiseSuppression`/`autoGainControl` (com `applyConstraints`
+   e verificação via `getSettings()`), o microfone é **desligado** enquanto o
+   assistente fala e por mais 300 ms após o último chunk de TTS. Isso cobre os
+   navegadores em que o cancelamento de eco nativo falha e interrompia a conversa.
+2. **Acompanhamento após o comando** (`live.py` + `bridge.py`): a conversa **não
+   é encerrada**. Um monitor consulta `webapi.session`/`messages`/
+   `pending_permissions` e envia `motor_update` à tela; quando há mudança real,
+   injeta no modelo um resumo **factual** para ser narrado em voz. Nova tool
+   `consultar_andamento` para quando o usuário perguntar.
+3. **Aviso no envio** (`live.py`, regra 11): a voz passa a dizer que o usuário
+   pode **fechar a janela e acompanhar no UFVAI** ou **continuar conversando
+   recebendo atualizações**.
+4. **Ajustes com confirmação** (`live.py`, regra 13 + tool `enfileirar_ajuste`):
+   se o usuário detectar algo durante o acompanhamento, o agente repete o ajuste,
+   pergunta se está aprovado e **somente após confirmação** enfileira via
+   `webapi.send_prompt` na mesma sessão do motor (a fila é a do próprio motor).
+
+> 🛑 Nesta entrega **nenhum teste foi executado** (ordem expressa do autor:
+> "NÃO EXECUTE TESTE QUE FINALIZE O COLAB, VOCÊ ESTÁ NELE"). Validação
+> funcional e de sintaxe fica pendente de autorização e de estratégia segura.

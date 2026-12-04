@@ -9,15 +9,19 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_versao_0712():
+def test_versao_atual():
     import sys
 
     sys.path.insert(0, str(ROOT))
     from pesquisai import __version__ as v
 
-    assert v.__version__ == "0.7.12"
+    assert v.__version__ == "0.7.13"
     assert "voice_live" in v.__components__
     assert "voice_download_progress" in v.__components__
+    assert "voice_anti_echo" in v.__components__
+    assert "voice_motor_monitor" in v.__components__
+    assert "voice_enqueue_confirm" in v.__components__
+    assert "drive_primary" in v.__components__
     assert any("/voz/api/chat" in e for e in v.__api_endpoints__)
 
 

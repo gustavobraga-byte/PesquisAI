@@ -154,7 +154,7 @@ def main() -> None:
         merged.update(TOOL_NAMES)
         tables[locale] = _table(merged)
     payload = {
-        "version": "0.7.12",
+        "version": "0.7.13",
         "default": "pt-BR",
         "locales": tables,
     }

@@ -130,3 +130,81 @@ class UFVAIBridge:
                     return msgs[-1]["text"]
                     
         return "O UFVAI demorou muito para responder. Verifique a interface principal."
+
+
+    def andamento(self, sid: str | None = None) -> dict:
+        """Resumo FACTUAL do estado da sessão do motor (v0.7.13 item 2).
+
+        Nunca inventa: devolve apenas o que `webapi.session`,
+        `webapi.messages` e `webapi.pending_permissions` retornaram.
+        """
+        sid = sid or self.session_id
+        if not sid or not self.available():
+            return {"ok": False,
+                    "resumo": "Não foi possível consultar o motor UFVAI agora."}
+        try:
+            sess = webapi.session(sid) or {}
+            msgs = webapi.messages(sid, limit=12)
+            perms = webapi.pending_permissions(sid)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao consultar andamento: %s", exc)
+            return {"ok": False,
+                    "resumo": "Não foi possível consultar o motor UFVAI agora."}
+        busy = sess.get("busy")
+        ultima = msgs[-1] if msgs else {}
+        ferramentas: list[str] = []
+        for m in reversed(msgs[-4:]):
+            for t in (m.get("tools") or []):
+                if t.get("status") == "running" and t.get("name"):
+                    ferramentas.append(str(t["name"]))
+        ferramentas = list(dict.fromkeys(ferramentas))[:3]
+        trecho = " ".join(str(ultima.get("text") or "").split())[:180]
+        partes = []
+        if busy is True:
+            partes.append("o motor está trabalhando")
+        elif busy is False:
+            partes.append("o motor está ocioso")
+        if ferramentas:
+            partes.append("ferramentas em execução: " + ", ".join(ferramentas))
+        if perms:
+            partes.append(f"{len(perms)} pedido(s) de permissão aguardando sua decisão")
+        if trecho:
+            partes.append("última mensagem do agente: " + trecho)
+        if ultima.get("error"):
+            partes.append("há um erro reportado: " + str(ultima["error"])[:120])
+        if not partes:
+            partes.append("sem novidades na sessão")
+        return {
+            "ok": True,
+            "sid": sid,
+            "busy": busy,
+            "total_mensagens": len(msgs),
+            "ferramentas": ferramentas,
+            "permissoes_pendentes": len(perms),
+            "ultima_trecho": trecho,
+            "resumo": "UFVAI: " + "; ".join(partes) + ".",
+        }
+
+    def enqueue(self, comando: str, sid: str | None = None) -> dict:
+        """Coloca um comando revisado na fila do PRÓPRIO motor UFVAI.
+
+        Não mantemos uma fila paralela: `webapi.send_prompt` envia para a
+        sessão e o próprio motor gerencia o enfileiramento quando ocupado.
+        """
+        # Falha fechada (v0.7.13): sem motor acessível NAO envia nada,
+        # mesmo que um sid tenha sido passado. Encontrado por validar_seguro.py.
+        if not self.available():
+            return {"ok": False, "erro": "Motor UFVAI não acessível."}
+        sid = self.ensure_session(sid)
+        if not sid:
+            return {"ok": False, "erro": "Não foi possível abrir a sessão do motor."}
+        try:
+            res = webapi.send_prompt(sid, comando)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao enfileirar ajuste: %s", exc)
+            return {"ok": False, "erro": f"Falha ao enfileirar: {exc}"}
+        return {
+            "ok": bool(res.get("ok")),
+            "erro": str(res.get("error") or ""),
+            "sid": sid,
+        }

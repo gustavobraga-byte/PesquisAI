@@ -1,5 +1,36 @@
 # Changelog — PesquisAI
 
+## [0.7.13] — 2026-12-04 — 🎙️ Voz sem eco · acompanhamento do motor · fila com confirmação · Drive primário
+
+- **Voz (anti-eco):** `echoCancellation`, `noiseSuppression` e `autoGainControl`
+  reaplicados com `applyConstraints()` após abrir o microfone; gate independente
+  de navegador desliga o envio de áudio durante todo o TTS e por **+300 ms** de
+  cauda (`ttsActive`, `playingChunks`, `ttsTailUntil`). Inclui `stopPlayback()`,
+  botão de mudo e `restart` limpando o gate.
+- **Pós-comando:** novo modo de acompanhamento (`_monitor_motor`) consulta o
+  estado real do motor a cada `UFVAI_LIVE_MONITOR_INTERVAL` (padrão 20 s) e
+  envia `motor_update` para a tela; a narração só ocorre quando o resumo muda.
+- **Fila com confirmação:** a tool `enfileirar_ajuste` só envia ao motor depois
+  de `apresentar_comando` + confirmação explícita por voz (`ajuste_pendente` +
+  `ajuste_aprovado`). Sem confirmação, o envio é **bloqueado**. O comando entra
+  na fila do próprio motor via `webapi.send_prompt` — sem fila paralela.
+- **Aviso no envio:** a voz informa que o usuário pode **fechar a janela e
+  acompanhar no UFVAI** ou continuar conversando e recebendo atualizações; a
+  conversa não é mais encerrada após o comando.
+- **`bridge.py`:** `andamento()` monta um resumo factual com `webapi.session`,
+  `messages` e `pending_permissions`; `enqueue()` falha fechado sem motor.
+- **`AGENTS.md`:** nova **Regra Absoluta 7** — Drive é sempre primário;
+  `~/PesquisAI` é somente fallback/offline, inclusive com `--auto`. Aplicada
+  também em `agents/UFVAI.md` e nas 5 traduções.
+- **`build-deb.sh`:** inclui `voice/` na árvore empacotada (corrige
+  `test_deb_inclui_voice` e o `.deb` sem voz).
+- **Bump:** `0.7.13` em `__version__.py`, `pyproject.toml`, `Dockerfile`,
+  `i18n.json` e `gen_webui_i18n.py`; `Dockerfile` estava em `0.7.11`.
+- **VALIDAÇÃO:** `validar_seguro.py` **61/61**; `test_version_sync.py` e
+  `test_v0712_voice.py` aprovados; `.deb` `0.7.13-offline1` gerado.
+
+---
+
 ## [0.7.12-rev2] — 2026-12-01 — 🎙️ Voz por Ctrl+M · boot sem erro de porta · licença revisada
 
 > Sem bump de versão: a release **0.7.12** foi atualizada em 01/12/2026.

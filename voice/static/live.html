@@ -95,6 +95,12 @@
 document.getElementById('header').innerHTML = ufvaiHeader('Conversa');
 const orb=document.getElementById('orb'), stateEl=document.getElementById('state'), logEl=document.getElementById('log');
 let ws,audioCtx,micStream,workletNode,micActive=false,connected=false,muted=false,playCtx,playTime=0;
+/* v0.7.13 item 1 — proteção anti-eco INDEPENDENTE de navegador.
+   echoCancellation falha em alguns navegadores (Safari/Firefox e quando
+   o TTS toca via AudioContext em vez de <audio>). Além das constraints,
+   o microfone é DESLIGADO durante toda a fala do assistente + 300 ms
+   de cauda, para o alto-falante não realimentar a captura. */
+let ttsActive=false,ttsTailUntil=0,playingChunks=0,echoSupported=true;
 let currentAssistant=null,cmdBuffer='',cmdShown=false,awaitingConfirm=false;
 // Trava: o painel de arquivo/texto só existe depois que o BOT pede (request_file).
 let fileRequested=false;
@@ -104,7 +110,17 @@ function log(role,text){const d=document.createElement('div');d.className='turn 
 function setOrb(active){orb.classList.toggle('active',active);orb.classList.toggle('listening',active&&!muted);}
 
 async function startMic(){
-  micStream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+  const constraints={audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}};
+  micStream=await navigator.mediaDevices.getUserMedia(constraints);
+  // Alguns navegadores ignoram as constraints na abertura: reaplica e verifica.
+  const track=micStream.getAudioTracks()[0];
+  if(track&&track.applyConstraints){try{await track.applyConstraints(constraints.audio);}
+    catch(e){console.info('[v0.7.13] applyConstraints ignorado:',e.message);}}
+  try{const st=track?track.getSettings():{};
+    echoSupported=st.echoCancellation!==false;
+    console.info('[v0.7.13] echoCancellation='+st.echoCancellation+' autoGainControl='+st.autoGainControl);
+    if(!echoSupported)log('sys','Cancelamento de eco do navegador indisponível — usando bloqueio do microfone durante a fala.');
+  }catch(e){echoSupported=false;}
   audioCtx=new AudioContext({sampleRate:16000});
   const src=audioCtx.createMediaStreamSource(micStream);
   await audioCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([`
@@ -112,12 +128,17 @@ async function startMic(){
       for(let j=0;j<x.length;j++){const s=Math.max(-1,Math.min(1,x[j]));p[j]=s<0?s*0x8000:s*0x7FFF;}
       this.port.postMessage(p.buffer,[p.buffer]);}return true;}}registerProcessor('p',P);`],{type:'application/javascript'})));
   workletNode=new AudioWorkletNode(audioCtx,'p');
-  workletNode.port.onmessage=e=>{if(ws&&ws.readyState===1&&micActive)ws.send(e.data);};
+  workletNode.port.onmessage=e=>{
+    // v0.7.13: NUNCA envia áudio enquanto o assistente fala (eco),
+    // nem nos 300 ms seguintes (cauda do alto-falante).
+    if(ws&&ws.readyState===1&&micActive&&!ttsActive&&Date.now()>=ttsTailUntil)ws.send(e.data);
+  };
   src.connect(workletNode);workletNode.connect(audioCtx.destination);
   micActive=true;setOrb(true);
 }
 function playPCM(b64){
   if(muted)return;
+  ttsActive=true;playingChunks++;ttsTailUntil=Date.now()+300000;
   if(!playCtx)playCtx=new AudioContext({sampleRate:24000});
   const bin=atob(b64),bytes=new Uint8Array(bin.length);
   for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
@@ -127,9 +148,14 @@ function playPCM(b64){
   const now=playCtx.currentTime;if(playTime<now)playTime=now+.05;
   s.start(playTime);playTime+=buf.duration;
   orb.classList.add('speaking');
-  s.onended=()=>{if(playCtx&&playCtx.currentTime>=playTime-.05)orb.classList.remove('speaking');};
+  s.onended=()=>{
+    playingChunks=Math.max(0,playingChunks-1);
+    if(playCtx&&playCtx.currentTime>=playTime-.05)orb.classList.remove('speaking');
+    if(playingChunks===0){ttsActive=false;ttsTailUntil=Date.now()+300;}
+  };
 }
-function stopPlayback(){playTime=0;if(playCtx){playCtx.close();playCtx=null;}orb.classList.remove('speaking');}
+function stopPlayback(){playTime=0;if(playCtx){playCtx.close();playCtx=null;}
+  orb.classList.remove('speaking');playingChunks=0;ttsActive=false;ttsTailUntil=Date.now()+300;}
 function maybeShowCommand(){
   const m=cmdBuffer.match(/<<<COMANDO_UFVAI>>>([\s\S]*?)<<<FIM_COMANDO>>>/);
   if(m){const txt=m[1].trim();
@@ -204,7 +230,7 @@ document.getElementById('muteBtn').onclick=e=>{muted=!muted;
   e.target.textContent=muted?'Ativar voz':'Silenciar voz';if(muted)stopPlayback();};
 document.getElementById('restartBtn').onclick=()=>{
   if(ws)ws.close();logEl.innerHTML='';cmdBuffer='';cmdShown=false;awaitingConfirm=false;
-  hideFileCard();
+  hideFileCard();ttsActive=false;playingChunks=0;ttsTailUntil=0;
   document.getElementById('cmdCard').style.display='none';
   document.getElementById('resultBox').style.display='none';
   document.getElementById('executeStatus').style.display='none';
@@ -258,6 +284,7 @@ async function connect(){
     else if(m.type==='models'){
       const titulos=(m.models||[]).slice(0,6).map(x=>x.name+(x.free?' (grátis)':'')).join(', ');
       log('sys','Modelos disponíveis: '+titulos);}
+    else if(m.type==='motor_update'){log('sys','🔄 '+m.message);}
     else if(m.type==='final_status'){
       const st=document.getElementById('executeStatus');st.style.display='block';
       st.textContent='✅ '+m.message;

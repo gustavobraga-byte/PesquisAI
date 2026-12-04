@@ -24,6 +24,20 @@ Compatível com o PesquisAI principal (v0.2.1+).
 ═════════════════════════════════════════════════════════════════════════
 Histórico de versões:
 ═══════════════════════════════════════════════════════════════════════
+  v0.7.13 — 04/12/2026: 🎙️ Voz sem eco · acompanhamento do motor · fila com confirmação · Drive primário
+    • VOZ (anti-eco): `echoCancellation`, `noiseSuppression` e `autoGainControl`
+      reaplicados após abrir o microfone; gate do worklet durante todo o TTS
+      + 300 ms de cauda; cobre Safari/Firefox e TTS via AudioContext.
+    • PÓS-COMANDO: modo acompanhamento (`_monitor_motor`) narra o andamento
+      REAL do motor via `consultar_andamento`; `enfileirar_ajuste` só enfileira
+      depois de confirmação explícita por voz (falha fechada).
+    • AVISO: a voz informa que o usuário pode fechar a janela e acompanhar no
+      UFVAI ou continuar conversando e recebendo atualizações.
+    • AGENTS.md: Regra Absoluta 7 — Drive é sempre primário; `~/PesquisAI`
+      somente fallback/offline, inclusive com `--auto`.
+    • `build-deb.sh`: inclui a pasta `voice/` no pacote offline.
+    • VALIDAÇÃO: `validar_seguro.py` 61/61; `pytest` de voz e sincronia de
+      versão aprovados. `.deb` 0.7.13-offline1 gerado.
   v0.7.12 (sem bump, rev 01/12) — 01/12/2026: 🎙️ Ctrl+M abre seletor
     (Google Live / LFM3-Omni) e inicia o ditado automaticamente; boot do
     Colab sem erro de porta 8001 (reaproveita, libera ou escolhe porta
@@ -570,15 +584,15 @@ Histórico de versões:
 """
 
 # ── Versão semântica (SemVer) ──────────────────────────────────
-__version__: str = "0.7.12"
+__version__: str = "0.7.13"
 __brand__: str = "UFVAI"
 __brand_tagline__: str = "Pesquisa científica com integridade."
 
 # ── Metadados do release ───────────────────────────────────────
-# v0.7.12 (sem bump) — release atualizada em 01/12/2026 com as correções de
-# voz (Ctrl+M), boot do Colab e licença. Número mantido por decisão do autor.
-__release_date__: str = "2026-12-01"
-__codename__: str = "Voz com Ctrl+M e ditado automático · boot sem erro de porta · licença sem uso comercial"
+# v0.7.13 — 04/12/2026: anti-eco na conversa ao vivo, acompanhamento do
+# motor, fila com confirmação por voz e Drive primário no AGENTS.md.
+__release_date__: str = "2026-12-04"
+__codename__: str = "Voz sem eco · acompanhamento do motor · fila com confirmação · Drive primário"
 
 # ── Identidade do projeto ──────────────────────────────────────
 __author__: str = "Gustavo Bastos Braga"
@@ -622,7 +636,11 @@ __components__: dict[str, str] = {
     "voice_live": "0.7.12",              # NOVO: Gemini Live (WebSocket /voz/ws/live)
     "voice_local": "0.7.12",             # NOVO: LFM3-Omni-2B local (ASR/TTS/chat)
     "voice_proxy": "0.7.12",             # NOVO: /voz/* no gateway (POST sem dupla leitura)
-    "voice_download_progress": "0.7.12", # NOVO: barra de progresso real no download
+    "voice_download_progress": "0.7.12", # barra de progresso real no download
+    "voice_anti_echo": "0.7.13",        # NOVO: gate do microfone durante o TTS + 300 ms
+    "voice_motor_monitor": "0.7.13",    # NOVO: modo acompanhamento (motor_update)
+    "voice_enqueue_confirm": "0.7.13",  # NOVO: fila do motor só após confirmação
+    "drive_primary": "0.7.13",          # NOVO: Regra Absoluta 7 (Drive primário)
 }
 
 # ── Idiomas suportados ─────────────────────────────────────────
