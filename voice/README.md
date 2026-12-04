@@ -123,18 +123,25 @@ Itens implementados sobre a base 0.7.12 (GitHub `32901d8`):
    assistente fala e por mais 300 ms após o último chunk de TTS. Isso cobre os
    navegadores em que o cancelamento de eco nativo falha e interrompia a conversa.
 2. **Acompanhamento após o comando** (`live.py` + `bridge.py`): a conversa **não
-   é encerrada**. Um monitor consulta `webapi.session`/`messages`/
-   `pending_permissions` e envia `motor_update` à tela; quando há mudança real,
-   injeta no modelo um resumo **factual** para ser narrado em voz. Nova tool
-   `consultar_andamento` para quando o usuário perguntar.
-3. **Aviso no envio** (`live.py`, regra 11): a voz passa a dizer que o usuário
-   pode **fechar a janela e acompanhar no UFVAI** ou **continuar conversando
-   recebendo atualizações**.
+   é encerrada**. O despacho é **não bloqueante** (`dispatch` retorna na hora;
+   `wait_result` roda em segundo plano), então a `FunctionResponse` chega ao
+   modelo imediatamente e ele fala a mensagem de envio. Um monitor consulta
+   `webapi.session`/`messages`/`pending_permissions` e envia `motor_update` à
+   tela; quando há mudança real, injeta no modelo um resumo **factual** para ser
+   narrado em voz. Nova tool `consultar_andamento` para quando o usuário perguntar.
+3. **Aviso no envio** (`live.py`, regra 11): a voz diz, **exatamente**, que o
+   usuário pode **fechar a janela e acompanhar no UFVAI** ou **continuar
+   conversando recebendo atualizações** — e a conversa segue fluida.
 4. **Ajustes com confirmação** (`live.py`, regra 13 + tool `enfileirar_ajuste`):
    se o usuário detectar algo durante o acompanhamento, o agente repete o ajuste,
-   pergunta se está aprovado e **somente após confirmação** enfileira via
-   `webapi.send_prompt` na mesma sessão do motor (a fila é a do próprio motor).
+   pergunta se está aprovado e **somente após confirmação** insere o prompt na
+   **fila do assistente UFVAI** via `webapi.send_prompt`. Se o assistente estiver
+   ocupado, o próprio motor guarda o prompt no inbox (`session.inbox.enqueued`) e
+   o executa ao fim do turno, sem interromper o que já está rodando.
 
-> 🛑 Nesta entrega **nenhum teste foi executado** (ordem expressa do autor:
-> "NÃO EXECUTE TESTE QUE FINALIZE O COLAB, VOCÊ ESTÁ NELE"). Validação
-> funcional e de sintaxe fica pendente de autorização e de estratégia segura.
+> ✅ **Validação segura (04/12/2026):** `py_compile` OK; `pytest` focado
+> **31 passed** (`test_v0713_voice`, `test_voice_file_request`,
+> `test_v0712_voice`, `test_version_sync`); `validar_seguro.py` **61/61**;
+> simulação de `executar_comando` com bridge falso que demora 5 s retornou em
+> **0,036 s**. Nada do Colab foi encerrado ou reiniciado. O teste funcional
+> real com o Gemini Live no navegador segue pendente.

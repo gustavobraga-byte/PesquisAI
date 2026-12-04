@@ -84,11 +84,14 @@ def test_anexo_vai_junto_com_comando_enviado_ao_ufvai():
     session.user_approved = True
     enviados_ao_motor = []
 
-    def fake_ask(texto, *a, **k):
+    def fake_dispatch(texto, *a, **k):
         enviados_ao_motor.append(texto)
-        return "ok"
+        return {"ok": True, "sid": "ses_teste", "msg_id": "msg_1"}
 
-    session.bridge.ask = fake_ask
+    session.bridge.dispatch = fake_dispatch
+    session.bridge.ensure_session = lambda *a, **k: "ses_teste"
+    session.bridge.wait_result = lambda *a, **k: ""
+    session.bridge.andamento = lambda *a, **k: {"ok": True, "resumo": ""}
 
     async def rodar():
         fc = SimpleNamespace(
@@ -109,6 +112,11 @@ def test_anexo_vai_junto_com_comando_enviado_ao_ufvai():
         assert "dados.csv" in copied["command"] and "a,b\n1,2" in copied["command"]
         assert len(enviados_ao_motor) == 1
         assert "dados.csv" in enviados_ao_motor[0] and "a,b\n1,2" in enviados_ao_motor[0]
+        # Encerra as tarefas de acompanhamento criadas em segundo plano.
+        for tarefa in (session._monitor_task, session._result_task):
+            if tarefa:
+                tarefa.cancel()
+        await asyncio.sleep(0)
 
     import asyncio
 

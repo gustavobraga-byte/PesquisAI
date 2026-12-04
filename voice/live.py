@@ -21,6 +21,8 @@ import base64
 import json
 import logging
 import os
+import re
+import time
 
 from google import genai
 from google.genai import types
@@ -93,24 +95,28 @@ SYSTEM_INSTRUCTION = (
     "COMANDO final enviado ao UFVAI — por isso, mencione no comando o nome do "
     "arquivo e o que deve ser feito com ele.\n"
     "11. DEPOIS que a ferramenta executar_comando confirmar o envio, você DEVE "
-    "dizer ao usuário em VOZ, com as suas palavras e o mesmo sentido: 'Pronto — "
-    "seu comando já está em execução no UFVAI. Você pode fechar esta janela e "
-    "acompanhar tudo direto no UFVAI, ou continuar conversando comigo: vou "
-    "seguir te atualizando sobre o que está acontecendo no motor.' NÃO encerre "
-    "a conversa. NÃO diga que o trabalho terminou. Fale com cordialidade e sem "
-    "termos técnicos.\n"
+    "dizer ao usuário em VOZ, EXATAMENTE esta mensagem (sem ler o símbolo ✅): "
+    "'Pronto — seu comando já está em execução no UFVAI. Você pode fechar esta "
+    "janela e acompanhar tudo direto no UFVAI, ou continuar conversando comigo: "
+    "vou seguir te atualizando sobre o que está acontecendo no motor.' NÃO "
+    "encerre a conversa. NÃO diga que o trabalho terminou. Depois de dizer "
+    "isso, CONTINUE ouvindo e conversando normalmente: se o usuário falar, "
+    "responda; se perguntar pelo andamento, consulte o motor. Fale com "
+    "cordialidade e sem termos técnicos.\n"
     "12. MODO ACOMPANHAMENTO (v0.7.13): depois do envio, a conversa CONTINUA. "
     "O sistema envia periodicamente mensagens '[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI]'. "
     "Ao recebê-las, narre em VOZ, em UMA frase curta, apenas o que o texto "
     "informar — NUNCA invente progresso, arquivos, resultados ou percentuais. "
     "Use a ferramenta consultar_andamento sempre que o usuário perguntar o que "
-    "está acontecendo.\n"
+    "está acontecendo. Se não houver novidade, diga apenas que segue acompanhando.\n"
     "13. Se o usuário detectar alguma alteração, correção ou necessidade durante "
     "o acompanhamento, NUNCA execute nem enfileire nada diretamente: primeiro "
     "repita por VOZ o ajuste entendido e PERGUNTE se está aprovado. Somente "
     "depois de ele confirmar por voz, chame a ferramenta enfileirar_ajuste com "
     "o comando revisado. A ferramenta BLOQUEIA qualquer envio sem confirmação. "
-    "Explique que o ajuste entrará na fila do próprio motor UFVAI.\n"
+    "Explique que o ajuste entrará na FILA DO ASSISTENTE UFVAI, sem interromper "
+    "o que já está em execução; depois de enfileirar, diga em VOZ que o ajuste "
+    "foi colocado na fila do assistente e continue acompanhando.\n"
 )
 
 UFVAI_TOOL = {
@@ -237,11 +243,14 @@ CONSULTAR_ANDAMENTO_TOOL = {
 ENFILEIRAR_AJUSTE_TOOL = {
     "name": "enfileirar_ajuste",
     "description": (
-        "Coloca um COMANDO REVISADO na fila do próprio motor UFVAI, na mesma "
-        "sessão do comando original. Chame SOMENTE depois de: (a) apresentar "
-        "o ajuste ao usuário com apresentar_comando, (b) repeti-lo por voz e "
-        "(c) ouvir a CONFIRMAÇÃO explícita do usuário. O sistema BLOQUEIA o "
-        "envio sem essa confirmação. Nunca invente o conteúdo do ajuste."
+        "Insere um COMANDO REVISADO na fila do assistente UFVAI, na mesma "
+        "sessão do comando original. Se o assistente estiver ocupado, o "
+        "próprio motor guarda o prompt no inbox e o executa ao fim do turno, "
+        "sem interromper o que já está rodando. Chame SOMENTE depois de: "
+        "(a) apresentar o ajuste ao usuário com apresentar_comando, (b) "
+        "repeti-lo por voz e (c) ouvir a CONFIRMAÇÃO explícita do usuário. "
+        "O sistema BLOQUEIA o envio sem essa confirmação. Nunca invente o "
+        "conteúdo do ajuste."
     ),
     "parameters": {
         "type": "object",
@@ -355,6 +364,15 @@ class LiveSession:
         self.ajuste_pendente = ""
         self.ajuste_aprovado = False
         self._monitor_task = None
+        # Execução em segundo plano (v0.7.13, sem bump): o despacho retorna
+        # imediatamente e a conversa continua fluida.
+        self._result_task = None
+        self._result_tasks: set = set()
+        self._consulta_task = None
+        self._exec_msg_id = ""
+        self._exec_inicio = 0.0
+        # Evita o monitor repetir em voz a mesma conclusão já anunciada.
+        self._conclusao_anunciada = False
 
     async def run(self):
         config = types.LiveConnectConfig(
@@ -436,16 +454,27 @@ class LiveSession:
                     user_txt = msg.get("text", "")
                     logger.info("Texto do usuário: %s", user_txt[:80])
                     # Detecta confirmação por voz/fala do usuário.
-                    confirmacoes = ("sim", "aprovado", "pode executar", "está bom",
-                                    "concordo", "pode ir", "pode sim", "executa",
-                                    "executar", "ok", "certo", "fechado", "vai")
+                    # Regex com fronteira de palavra + guarda de negação:
+                    # "assim" não aprova por conter "sim"; "não, espera"
+                    # nunca aprova.
+                    confirmacoes = re.compile(
+                        r"\b(sim|aprovado|aprovada|aprove|pode executar|"
+                        r"pode ir|pode sim|pode mandar|pode enviar|pode|"
+                        r"manda|mande|envia|envie|executa|execute|executar|"
+                        r"ok|okay|certo|fechado|concordo|confirmo|confirmado|"
+                        r"isso mesmo|perfeito)\b"
+                    )
+                    negacoes = re.compile(
+                        r"\b(não|nao|nunca|espera|espere|calma|ainda não|"
+                        r"ainda nao|não pode|nao pode|não quero|nao quero)\b"
+                    )
                     baixo = user_txt.lower()
-                    if any(p in baixo for p in confirmacoes):
+                    if confirmacoes.search(baixo) and not negacoes.search(baixo):
                         self.user_approved = True
                         logger.info("Usuário APROVOU o comando por voz.")
                         if self.ajuste_pendente:
                             self.ajuste_aprovado = True
-                            logger.info("Usuário APROVOU o ajuste para a fila do motor.")
+                            logger.info("Usuário APROVOU o ajuste para a fila do assistente.")
                         await self._send_json({
                             "type": "user_approved", "message": "Aprovação recebida."
                         })
@@ -557,9 +586,11 @@ class LiveSession:
         de cada turno. Por isso ele precisa ser recriado em um ``while`` —
         caso contrário a conversa morre depois da primeira resposta.
         """
+        falhas = 0
         while not self._closed:
             try:
                 async for response in session.receive():
+                    falhas = 0
                     if self._closed:
                         return
                     content = response.server_content
@@ -608,9 +639,17 @@ class LiveSession:
                         await self._handle_tool_call(session, response.tool_call)
                 # Fim do generator (turno encerrado): reabre o receive().
                 logger.info("receive() encerrado; reabrindo para o próximo turno.")
-            except Exception as exc:  # noqa: BLE001
-                logger.info("Downstream encerrado: %s", exc)
+            except asyncio.CancelledError:
                 return
+            except Exception as exc:  # noqa: BLE001
+                # v0.7.13 (sem bump): uma falha de turno NÃO pode matar a
+                # conversa. Registra, espera um instante e reabre o receive().
+                falhas += 1
+                logger.warning("Turno do downstream falhou (%s); reabrindo (%d).",
+                               exc, falhas)
+                if self._closed or falhas >= 8:
+                    return
+                await asyncio.sleep(0.5)
 
     async def _handle_tool_call(self, session, tool_call):
         responses = []
@@ -707,20 +746,63 @@ class LiveSession:
                         )
                     )
                     continue
-                # 1) Manda o navegador copiar o comando automaticamente.
+                loop = asyncio.get_running_loop()
+                # 1) Abre/reaproveita a sessão real do motor (rápido).
+                self.motor_sid = await loop.run_in_executor(
+                    None, self.bridge.ensure_session
+                )
+                if not self.motor_sid:
+                    await self._send_json({
+                        "type": "tool", "name": fc.name, "status": "blocked",
+                        "message": "O motor UFVAI não está acessível agora.",
+                    })
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"erro": (
+                            "Não foi possível abrir a sessão do motor UFVAI. "
+                            "Explique em VOZ, sem inventar, que o envio falhou e "
+                            "ofereça tentar de novo. NÃO diga que está em execução."
+                        )},
+                    ))
+                    continue
+                # 2) Despacha SEM esperar a resposta: a conversa continua.
+                envio = await loop.run_in_executor(
+                    None, self.bridge.dispatch, comando, self.motor_sid,
+                    modelo or None,
+                )
+                if not envio.get("ok"):
+                    erro = str(envio.get("erro") or "erro desconhecido")
+                    logger.warning("Falha ao despachar comando: %s", erro)
+                    await self._send_json({
+                        "type": "tool", "name": fc.name, "status": "blocked",
+                        "message": f"Não foi possível enviar ao UFVAI: {erro}",
+                    })
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"erro": (
+                            f"Falha ao enviar o comando ao UFVAI ({erro}). "
+                            "Explique em VOZ, em uma frase, sem inventar, e "
+                            "ofereça tentar novamente. NÃO diga que está em execução."
+                        )},
+                    ))
+                    continue
+                # Nova execução exige nova confirmação (modo acompanhamento).
+                self.user_approved = False
+                self._exec_msg_id = str(envio.get("msg_id") or "")
+                self._exec_inicio = time.time()
+                self._conclusao_anunciada = False
+                # 3) Manda o navegador copiar o comando automaticamente.
                 await self._send_json({
                     "type": "execute_command",
                     "command": comando,
                     "model": modelo,
                 })
-                # 2) Envia para o motor UFVAI rodar com o modelo escolhido.
                 nome_modelo = modelo.get("name") or modelo.get("id") or "padrão"
                 await self._send_json({
                     "type": "tool", "name": fc.name, "status": "running",
                     "message": f"Executando no UFVAI com o modelo {nome_modelo}…",
                 })
-                # Feedback imediato e independente do modelo: a entrevista
-                # termina aqui com a orientação de aguardar e conferir no Drive.
+                # 4) Aviso imediato na tela (a fala vem na FunctionResponse).
                 await self._send_json({
                     "type": "final_status",
                     "message": (
@@ -730,43 +812,36 @@ class LiveSession:
                         "te atualizando sobre o que está acontecendo no motor."
                     ),
                 })
-                loop = asyncio.get_running_loop()
-                # v0.7.13: sid real da sessão do motor + monitor de andamento.
-                self.motor_sid = await loop.run_in_executor(
-                    None, self.bridge.ensure_session
+                # 5) Acompanhamento em segundo plano: NUNCA bloqueia a conversa.
+                self._garantir_monitor(session)
+                desde = self._exec_inicio
+                self._result_task = asyncio.create_task(
+                    self._coletar_resultado(session, self.motor_sid,
+                                            self._exec_msg_id, desde)
                 )
-                if self.motor_sid:
-                    self._monitor_task = asyncio.create_task(
-                        self._monitor_motor(session, self.motor_sid)
-                    )
-                resultado = await loop.run_in_executor(
-                    None, self.bridge.ask, comando, self.motor_sid, modelo or None
-                )
-                await self._send_json({
-                    "type": "command_result",
-                    "result": resultado,
-                })
-                await self._send_json({
-                    "type": "tool", "name": fc.name, "status": "done",
-                    "message": "Comando enviado ao UFVAI. Feche a janela e acompanhe no UFVAI, ou continue conversando para receber atualizações.",
-                })
+                self._result_tasks.add(self._result_task)
+                self._result_task.add_done_callback(self._result_tasks.discard)
+                # 6) Responde à tool AGORA para o modelo falar a regra 11 e
+                #    seguir conversando enquanto o motor trabalha.
                 responses.append(
                     types.FunctionResponse(
                         name=fc.name, id=fc.id,
                         response={
                             "result": (
-                                "Comando copiado e enviado ao UFVAI"
+                                "Comando copiado e ENVIADO ao UFVAI"
                                 + (f", com {len(self.attachments)} arquivo(s)/texto(s) "
                                    "anexado(s) pelo usuário" if self.attachments else "")
                                 + ". "
-                                "DIGA ao usuário em VOZ, agora, a mensagem da "
-                                "regra 11: já em execução; ele pode FECHAR A "
-                                "JANELA e acompanhar no UFVAI OU continuar "
-                                "conversando recebendo atualizações. NÃO encerre "
-                                "a conversa e NÃO diga que terminou. Não leia "
-                                "este texto técnico em voz alta."
+                                "DIGA ao usuário em VOZ, AGORA, exatamente a "
+                                "mensagem da regra 11 (sem ler o ✅): já em "
+                                "execução; ele pode FECHAR A JANELA e acompanhar "
+                                "no UFVAI OU continuar conversando recebendo "
+                                "atualizações. NÃO encerre a conversa e NÃO diga "
+                                "que terminou. Depois continue ouvindo e "
+                                "respondendo normalmente."
                             ),
-                            "detalhe_interno": resultado[:400],
+                            "detalhe_interno": "Prompt despachado; acompanhamento "
+                                               "em segundo plano.",
                         },
                     )
                 )
@@ -810,12 +885,17 @@ class LiveSession:
                     None, self.bridge.enqueue, ajuste, self.motor_sid
                 )
                 ok = bool(res.get("ok"))
+                queued = bool(res.get("queued"))
                 await self._send_json({
                     "type": "tool", "name": fc.name,
                     "status": "done" if ok else "blocked",
-                    "message": ("Ajuste colocado na fila do motor UFVAI."
-                                if ok else ("Não foi possível enfileirar: "
-                                            + str(res.get("erro") or "erro desconhecido"))),
+                    "message": (
+                        "Ajuste inserido na fila do assistente UFVAI."
+                        + (" O assistente está ocupado; o ajuste será "
+                           "executado ao fim do turno atual." if queued else "")
+                        if ok else ("Não foi possível enfileirar: "
+                                    + str(res.get("erro") or "erro desconhecido"))
+                    ),
                 })
                 if ok:
                     self.ajuste_pendente = ""
@@ -827,8 +907,10 @@ class LiveSession:
                         "erro": res.get("erro") or "",
                         "instrucao": (
                             "Diga em VOZ, em uma frase curta, que o ajuste foi "
-                            "colocado na fila do próprio motor UFVAI e que você "
-                            "continua acompanhando. Não invente nada."
+                            "inserido na fila do assistente UFVAI"
+                            + (" e que será executado ao fim do turno atual"
+                               if queued else "")
+                            + ", e que você continua acompanhando. Não invente nada."
                             if ok else "Explique em VOZ, sem inventar, que não foi "
                                        "possível enfileirar e ofereça tentar de novo."
                         ),
@@ -842,21 +924,156 @@ class LiveSession:
                     {"type": "tool", "name": fc.name, "status": "running"}
                 )
                 loop = asyncio.get_running_loop()
-                resultado = await loop.run_in_executor(
-                    None, self.bridge.ask, pergunta
+                # Também não bloqueia a conversa: despacha e entrega depois.
+                self.motor_sid = await loop.run_in_executor(
+                    None, self.bridge.ensure_session
                 )
-                responses.append(
-                    types.FunctionResponse(
-                        name=fc.name, id=fc.id, response={"result": resultado}
-                    )
+                envio = await loop.run_in_executor(
+                    None, self.bridge.dispatch, pergunta, self.motor_sid, None
                 )
-                await self._send_json(
-                    {"type": "tool", "name": fc.name, "status": "done"}
-                )
+                if not envio.get("ok"):
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"erro": (
+                            "Não foi possível consultar o UFVAI agora. "
+                            "Explique em VOZ, sem inventar."
+                        )},
+                    ))
+                else:
+                    inicio = time.time()
+                    if self._consulta_task is None or self._consulta_task.done():
+                        self._consulta_task = asyncio.create_task(
+                            self._entregar_consulta(
+                                session, str(envio.get("sid") or self.motor_sid),
+                                str(envio.get("msg_id") or ""), inicio,
+                            )
+                        )
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"result": (
+                            "Consulta ENVIADA ao UFVAI; a resposta chegará em "
+                            "instantes. Diga ao usuário, em VOZ, que está "
+                            "consultando e que avisa assim que a resposta "
+                            "chegar. NÃO invente a resposta e NÃO encerre a "
+                            "conversa."
+                        )},
+                    ))
         if responses:
             await session.send_tool_response(function_responses=responses)
 
 
+
+    def _garantir_monitor(self, session):
+        """Garante UM monitor de andamento por sessão (não duplica tarefas)."""
+        if self.motor_sid and (
+            self._monitor_task is None or self._monitor_task.done()
+        ):
+            self._monitor_task = asyncio.create_task(
+                self._monitor_motor(session, self.motor_sid)
+            )
+
+    async def _narrar(self, session, texto: str):
+        """Injeta no modelo um texto factual para ser falado (sem inventar)."""
+        if self._closed:
+            return
+        try:
+            await session.send_client_content(
+                turns=types.Content(
+                    role="user", parts=[types.Part(text=texto)]
+                ),
+                turn_complete=True,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Nao foi possível narrar atualização: %s", exc)
+
+    async def _aguardar_texto(self, sid: str, msg_id: str, desde: float) -> str:
+        """Aguarda o texto final em fatias curtas (cancelável ao fechar)."""
+        loop = asyncio.get_running_loop()
+        for _ in range(30):  # ~1 h no total
+            if self._closed:
+                return ""
+            texto = await loop.run_in_executor(
+                None, self.bridge.wait_result, sid, msg_id, 120, 2.0, desde,
+            )
+            if self._closed:
+                return ""
+            if texto:
+                return texto
+        return ""
+
+    async def _coletar_resultado(self, session, sid: str, msg_id: str,
+                                 desde: float):
+        """Espera a conclusão em segundo plano e avisa a tela e a voz.
+
+        Não reenvia o prompt nem bloqueia `_downstream`: enquanto isto roda,
+        o usuário continua conversando normalmente.
+        """
+        try:
+            texto = await self._aguardar_texto(sid, msg_id, desde)
+            if not texto or self._closed:
+                if not self._closed:
+                    await self._send_json({
+                        "type": "motor_update",
+                        "message": "O motor ainda está trabalhando; sigo acompanhando.",
+                    })
+                return
+            await self._send_json({
+                "type": "command_result", "result": texto,
+            })
+            await self._send_json({
+                "type": "tool", "name": "executar_comando",
+                "status": "done",
+                "message": "O motor concluiu o comando.",
+            })
+            self._conclusao_anunciada = True
+            # Dá tempo de o modelo terminar de falar a mensagem da regra 11
+            # antes de narrar a conclusão (evita atropelar a fala).
+            espera = 12.0 - (time.time() - desde)
+            if espera > 0:
+                await asyncio.sleep(espera)
+            if self._closed:
+                return
+            trecho = " ".join(texto.split())[:600]
+            await self._narrar(session, (
+                "[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI — não é fala "
+                "do usuário] O comando terminou. Resposta final "
+                f"registrada: {trecho} | Avise em VOZ, em UMA frase "
+                "curta, que o comando foi concluído e resuma apenas o "
+                "que está escrito acima. Não invente nada e não faça "
+                "perguntas."
+            ))
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Coleta do resultado encerrada: %s", exc)
+
+    async def _entregar_consulta(self, session, sid: str, msg_id: str,
+                                 desde: float):
+        """Entrega, em segundo plano, a resposta de ``consultar_ufvai``."""
+        try:
+            texto = await self._aguardar_texto(sid, msg_id, desde)
+            if not texto or self._closed:
+                if not self._closed:
+                    await self._send_json({
+                        "type": "motor_update",
+                        "message": "A consulta ao UFVAI continua em andamento.",
+                    })
+                return
+            await self._send_json({
+                "type": "motor_update",
+                "message": "A consulta ao UFVAI terminou.",
+            })
+            trecho = " ".join(texto.split())[:600]
+            await self._narrar(session, (
+                "[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI — não é fala do "
+                f"usuário] A consulta terminou. Resposta: {trecho} | Narre em "
+                "VOZ, em UMA frase curta, apenas o que está escrito acima. "
+                "Não invente nada."
+            ))
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Entrega da consulta encerrada: %s", exc)
 
     async def _monitor_motor(self, session, sid: str):
         """v0.7.13 item 2: narra em voz o andamento REAL do motor.
@@ -868,7 +1085,10 @@ class LiveSession:
         """
         intervalo = max(10, int(os.environ.get("UFVAI_LIVE_MONITOR_INTERVAL", "20")))
         ultimo = ""
-        falou_em = 0.0
+        ultimo_ui = ""
+        # Não fala em cima da mensagem da regra 11: a primeira narração só é
+        # permitida depois de ~45 s de acompanhamento.
+        falou_em = asyncio.get_running_loop().time()
         try:
             while not self._closed:
                 await asyncio.sleep(intervalo)
@@ -879,27 +1099,25 @@ class LiveSession:
                 resumo = str(info.get("resumo") or "")
                 if not resumo:
                     continue
-                await self._send_json({"type": "motor_update", "message": resumo})
+                if resumo != ultimo_ui:
+                    ultimo_ui = resumo
+                    await self._send_json({"type": "motor_update", "message": resumo})
                 agora = loop.time()
+                if self._conclusao_anunciada:
+                    # A conclusão já foi narrada por _coletar_resultado.
+                    ultimo = resumo
+                    continue
                 if resumo != ultimo and (agora - falou_em) >= max(45, intervalo * 2):
                     falou_em = agora
                     ultimo = resumo
-                    try:
-                        await session.send_client_content(
-                            turns=types.Content(
-                                role="user",
-                                parts=[types.Part(text=(
-                                    "[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI — "
-                                    "não é fala do usuário] " + resumo
-                                    + " | Narre APENAS isso em UMA frase curta, "
-                                      "em português, sem inventar nada e sem "
-                                      "fazer perguntas."
-                                ))],
-                            ),
-                            turn_complete=True,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("Nao foi possível narrar atualização: %s", exc)
+                    await self._narrar(session, (
+                        "[ATUALIZAÇÃO AUTOMÁTICA DO MOTOR UFVAI — "
+                        "não é fala do usuário] " + resumo
+                        + " | Narre APENAS isso em UMA frase curta, "
+                          "em português, sem inventar nada e sem "
+                          "fazer perguntas. Se não houver novidade, diga "
+                          "apenas que segue acompanhando."
+                    ))
         except asyncio.CancelledError:
             return
         except Exception as exc:  # noqa: BLE001
@@ -916,8 +1134,11 @@ class LiveSession:
 
     async def close(self):
         self._closed = True
-        if self._monitor_task and not self._monitor_task.done():
-            self._monitor_task.cancel()
+        tarefas = {self._monitor_task, self._consulta_task, self._result_task}
+        tarefas.update(self._result_tasks)
+        for tarefa in tarefas:
+            if tarefa and not tarefa.done():
+                tarefa.cancel()
         try:
             await self.ws.close()
         except Exception:  # noqa: BLE001

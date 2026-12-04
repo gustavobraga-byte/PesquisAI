@@ -38,8 +38,10 @@ sem abrir uma segunda porta:
 - **Acompanhamento do motor**: após executar, a voz narra o andamento real
   (`consultar_andamento` / `motor_update`) e o usuário pode **fechar a janela
   e acompanhar no UFVAI** ou continuar conversando.
-- **Fila com confirmação**: `enfileirar_ajuste` só envia ao motor depois de
-  o usuário confirmar por voz — sem confirmação, o envio é bloqueado.
+- **Fila do assistente com confirmação**: `enfileirar_ajuste` só insere o
+  prompt na fila do assistente UFVAI depois da confirmação por voz; se o
+  assistente estiver ocupado, o motor guarda o prompt no inbox e o executa ao
+  fim do turno, sem interromper o que já está rodando.
 
 O servidor de voz (`voice/server.py`, porta 8010) sobe automaticamente no
 primeiro acesso a `/voz/*`. O `.deb` já inclui `voice/`.

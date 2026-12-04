@@ -97,39 +97,94 @@ class UFVAIBridge:
             logger.warning("Erro ao trocar modelo: %s", exc)
         return False
 
-    def ask(self, prompt: str, sid: str | None = None, model: dict | None = None,
-            timeout: int = 180) -> str:
+    def dispatch(self, prompt: str, sid: str | None = None,
+                 model: dict | None = None) -> dict:
+        """Envia o prompt e RETORNA IMEDIATAMENTE (v0.7.13, sem bump).
+
+        Diferente de :meth:`ask`, não espera a resposta do motor. É o que
+        permite ao assistente de voz continuar falando e acompanhando a
+        sessão em vez de congelar a conversa por até 180 s.
+
+        Se a sessão estiver ocupada, o próprio motor enfileira o prompt no
+        inbox do assistente (``session.inbox.enqueued``); não interrompemos
+        nada.
+        """
+        if not self.available():
+            return {"ok": False, "erro": "Motor UFVAI não acessível."}
         sid = self.ensure_session(sid)
         if not sid:
-            return "Desculpe, o motor UFVAI não está acessível no momento."
+            return {"ok": False, "erro": "Não foi possível abrir a sessão do motor."}
         if model:
             self.set_model(model, sid)
-
-        # Envia o prompt
-        res = webapi.send_prompt(sid, prompt)
+        try:
+            res = webapi.send_prompt(sid, prompt)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao despachar prompt: %s", exc)
+            return {"ok": False, "sid": sid, "erro": f"Falha ao enviar: {exc}"}
         if not res.get("ok"):
-            return f"Erro ao enviar para o UFVAI: {res.get('error')}"
-        
-        # Aguarda a resposta (polling simples e robusto)
+            return {
+                "ok": False,
+                "sid": sid,
+                "erro": str(res.get("error") or "erro desconhecido"),
+            }
+        logger.info("Prompt despachado para a sessão %s (msg %s).",
+                    sid, res.get("id") or "?")
+        return {"ok": True, "sid": sid, "msg_id": str(res.get("id") or "")}
+
+    def wait_result(self, sid: str, prompt_id: str = "",
+                    timeout: int = 180, poll: float = 2.0,
+                    desde: float = 0.0) -> str:
+        """Aguarda a resposta do motor SEM reenviar o prompt.
+
+        Usado em segundo plano depois de :meth:`dispatch`. Nunca duplica o
+        envio. Devolve o texto final ou ``""`` se o tempo acabar (quem chama
+        decide como avisar, sem inventar resultado).
+        """
+        if not sid:
+            return "Sessão do UFVAI indisponível."
         start = time.time()
-        last_count = 0
         while time.time() - start < timeout:
-            time.sleep(2)
-            msgs = webapi.messages(sid)
-            if len(msgs) > last_count:
-                last_count = len(msgs)
-                last = msgs[-1]
-                if last["role"] == "assistant" and last.get("completed"):
-                    return last["text"]
-            
-            # Verifica se a sessão ainda está ocupada
-            sess = webapi.session(sid)
-            if sess and not sess.get("busy") and last_count > 0:
+            time.sleep(poll)
+            try:
                 msgs = webapi.messages(sid)
-                if msgs and msgs[-1]["role"] == "assistant":
-                    return msgs[-1]["text"]
-                    
-        return "O UFVAI demorou muito para responder. Verifique a interface principal."
+                sess = webapi.session(sid)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Falha ao acompanhar a resposta: %s", exc)
+                continue
+            inicio = None
+            if prompt_id:
+                for i, m in enumerate(msgs):
+                    if m.get("id") == prompt_id:
+                        inicio = i + 1
+                        break
+            if inicio is None and desde:
+                # Ainda não há o id (prompt na fila do assistente): usa o
+                # instante do despacho para não confundir com resposta antiga.
+                novas = [
+                    m for m in msgs
+                    if int(m.get("created") or 0) >= int(desde * 1000)
+                ]
+            else:
+                novas = msgs[inicio or 0:]
+            for m in reversed(novas):
+                if m.get("role") == "assistant" and m.get("completed"):
+                    return str(m.get("text") or "")
+            if sess and not sess.get("busy") and novas:
+                ultima = novas[-1]
+                if ultima.get("role") == "assistant":
+                    return str(ultima.get("text") or "")
+        return ""
+
+    def ask(self, prompt: str, sid: str | None = None, model: dict | None = None,
+            timeout: int = 180) -> str:
+        """Envia e espera a resposta (bloqueante — use só fora do loop ao vivo)."""
+        envio = self.dispatch(prompt, sid, model)
+        if not envio.get("ok"):
+            return f"Erro ao enviar para o UFVAI: {envio.get('erro')}"
+        texto = self.wait_result(
+            envio["sid"], envio.get("msg_id", ""), timeout=timeout
+        )
+        return texto or "O UFVAI demorou muito para responder. Verifique a interface principal."
 
 
     def andamento(self, sid: str | None = None) -> dict:
@@ -186,10 +241,12 @@ class UFVAIBridge:
         }
 
     def enqueue(self, comando: str, sid: str | None = None) -> dict:
-        """Coloca um comando revisado na fila do PRÓPRIO motor UFVAI.
+        """Insere o prompt revisado na fila do assistente UFVAI.
 
-        Não mantemos uma fila paralela: `webapi.send_prompt` envia para a
-        sessão e o próprio motor gerencia o enfileiramento quando ocupado.
+        Não mantemos fila paralela: ``webapi.send_prompt`` entrega o prompt
+        à sessão; se o assistente estiver trabalhando, o próprio motor o
+        guarda no inbox da sessão (``session.inbox.enqueued``) e o executa no
+        fim do turno, sem interromper o que já está em andamento.
         """
         # Falha fechada (v0.7.13): sem motor acessível NAO envia nada,
         # mesmo que um sid tenha sido passado. Encontrado por validar_seguro.py.
@@ -198,13 +255,27 @@ class UFVAIBridge:
         sid = self.ensure_session(sid)
         if not sid:
             return {"ok": False, "erro": "Não foi possível abrir a sessão do motor."}
+        ocupado = False
+        try:
+            sess = webapi.session(sid) or {}
+            ocupado = bool(sess.get("busy"))
+        except Exception:  # noqa: BLE001 — informativo, não bloqueia
+            ocupado = False
         try:
             res = webapi.send_prompt(sid, comando)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Falha ao enfileirar ajuste: %s", exc)
             return {"ok": False, "erro": f"Falha ao enfileirar: {exc}"}
+        logger.info(
+            "Ajuste %s para a sessão %s (assistente %s).",
+            "enfileirado" if ocupado else "enviado",
+            sid,
+            "ocupado" if ocupado else "ocioso",
+        )
         return {
             "ok": bool(res.get("ok")),
             "erro": str(res.get("error") or ""),
             "sid": sid,
+            "msg_id": str(res.get("id") or ""),
+            "queued": ocupado,
         }

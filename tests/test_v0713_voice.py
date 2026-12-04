@@ -90,6 +90,8 @@ def test_live_0713_tem_anti_eco_e_acompanhamento():
     assert "_monitor_motor" in live
     assert "BLOQUEADO" in live
     assert "pode fechar esta janela" in live or "FECHAR A JANELA" in live.upper()
+    assert "vou seguir te atualizando sobre o que está acontecendo no motor" in live
+    assert "EXATAMENTE esta mensagem" in live
 
     html = (ROOT / "voice" / "static" / "live.html").read_text(encoding="utf-8")
     for marcador in ("ttsActive", "ttsTailUntil", "playingChunks",
@@ -125,6 +127,51 @@ def test_bridge_falha_fechado_sem_motor():
     b = bridge.UFVAIBridge()
     assert b.enqueue("x", "ses_teste")["ok"] is False
     assert b.andamento("ses_teste")["ok"] is False
+
+
+def test_dispatch_nao_espera_e_nao_duplica_envio():
+    bridge = _load_bridge()
+    falso = FakeWebAPI()
+    bridge.webapi = falso
+    b = bridge.UFVAIBridge()
+    res = b.dispatch("Comando aprovado", "ses_teste")
+    assert res["ok"] is True
+    assert res["sid"] == "ses_teste"
+    # dispatch envia UMA vez e retorna sem polling.
+    assert falso.sent == [("ses_teste", "Comando aprovado")]
+
+
+def test_wait_result_nao_reenvia_o_prompt():
+    class FakeConcluido(FakeWebAPI):
+        def messages(self, sid, limit=200):
+            return [
+                {"id": "msg_1", "role": "user", "text": "Comando",
+                 "created": 1000, "completed": 1000},
+                {"id": "msg_2", "role": "assistant", "text": "Concluído",
+                 "created": 2000, "completed": 2000, "tools": []},
+            ]
+
+        def session(self, sid):
+            return {"id": sid, "busy": False}
+
+    bridge = _load_bridge()
+    falso = FakeConcluido()
+    bridge.webapi = falso
+    texto = bridge.UFVAIBridge().wait_result(
+        "ses_teste", "msg_1", timeout=2, poll=0.01
+    )
+    assert texto == "Concluído"
+    assert falso.sent == []  # nunca reenvia o prompt
+
+
+def test_live_nao_bloqueia_no_despacho():
+    live = (ROOT / "voice" / "live.py").read_text(encoding="utf-8")
+    # O despacho é imediato; a espera acontece em segundo plano.
+    assert "self.bridge.dispatch, comando" in live
+    assert "self.bridge.wait_result" in live
+    assert "self.bridge.ask" not in live
+    assert "_coletar_resultado" in live
+    assert "fila do assistente UFVAI" in live
 
 
 def test_build_deb_inclui_voice():
