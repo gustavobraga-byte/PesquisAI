@@ -1,8 +1,16 @@
 /* ==========================================================================
    UFVAI Voz — identidade visual (navy + ouro), temas claro e escuro
-   Tokens do theme34.css (v0.7.11-web) + ajustes de harmonia.
+   --------------------------------------------------------------------------
+   Alinhado ao ESTILO DO MOTOR:
+     · tokens/pintura de pesquisai/webui/theme34.css + app.css
+     · HEADER no padrão do wrapper do UFVAI (pesquisai/index.html → #topbar)
+   Camada ADITIVA: nenhum seletor pré-existente foi removido.
+   ESCOPO: as regras novas da conversa ao vivo ficam sob `.live`, para não
+   vazar para key.html / local.html / start.html (que também carregam este
+   arquivo e têm .note, .lead, .step e .n próprios).
    ========================================================================== */
 :root {
+  /* ── tokens do motor (theme34.css) ── */
   --surface: #0f151c;
   --rail: #151d26;
   --panel: #141c25;
@@ -22,21 +30,37 @@
   --amber-dim: rgba(224,181,40,.14);
   --red: #e57e7e;
   --red-dim: rgba(229,126,126,.13);
+  --ov-dim: rgba(3,6,10,.72);
   --radius: 10px;
   --radius-sm: 7px;
+
+  /* ── tokens web34 (camada de pintura do motor) ── */
   --bright: #d9bc7a;
   --deep: #8f7536;
   --grad: linear-gradient(135deg,#d9bc7a 0%,#c2a057 48%,#a9883f 100%);
   --elev-1: 0 1px 2px rgba(0,0,0,.35),0 4px 14px rgba(0,0,0,.25);
   --elev-2: 0 6px 24px rgba(0,0,0,.45),0 18px 48px rgba(0,0,0,.35);
+  --ring: 0 0 0 3px rgba(194,160,87,.28);
+  --glass: rgba(21,29,38,.82);
   --code-bg: #0c1218;
-  --t: .18s cubic-bezier(.4,0,.2,1);
-  --font: 'Montserrat',system-ui,-apple-system,sans-serif;
-  --font-mono: 'DM Mono',ui-monospace,monospace;
+  --t: .16s cubic-bezier(.4,0,.2,1);
   --shadow: 0 10px 40px rgba(0,0,0,.28);
+
+  /* ── tipografia do motor (app.css) ── */
+  --font-sans: -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"Helvetica Neue",Arial,sans-serif;
+  --font-display: "Syne","Montserrat",var(--font-sans);
+  --font: 'Montserrat',var(--font-sans);
+  --font-mono: 'DM Mono',ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+
+  /* ── medidas do motor ── */
+  --topbar-h: 50px;
+
+  /* ── específicos da voz ── */
+  --level: 0;            /* nível real do áudio (0–1), definido por JS */
+  color-scheme: dark;
 }
 html[data-theme="pesquisai-light"], html[data-theme="light"] {
-  --surface: #f6f5f1; --rail: #fdfdfb; --panel: #fff; --panel-2: #f0efe9;
+  --surface: #f6f5f1; --rail: #fdfdfb; --panel: #fff; --panel-2: #efeee8;
   --ink: #20262b; --ink-muted: #4c5a61; --ink-dim: #7d888d;
   --line: rgba(32,38,43,.10); --line-strong: rgba(32,38,43,.22);
   --accent: #8a6d33; --accent-rgb: 138,109,51;
@@ -44,12 +68,19 @@ html[data-theme="pesquisai-light"], html[data-theme="light"] {
   --green: #2e7d32; --green-dim: rgba(46,125,50,.10);
   --amber: #a67c00; --amber-dim: rgba(166,124,0,.10);
   --red: #c62828; --red-dim: rgba(198,40,40,.10);
+  --ov-dim: rgba(30,42,52,.35);
   --bright: #a9883f; --deep: #6d5626;
-  --code-bg: #f4f3ee; --shadow: 0 10px 36px rgba(32,38,43,.10);
+  --grad: linear-gradient(135deg,#b8944a 0%,#8a6d33 55%,#6d5626 100%);
+  --elev-1: 0 1px 2px rgba(32,38,43,.07),0 4px 14px rgba(32,38,43,.08);
+  --elev-2: 0 6px 24px rgba(32,38,43,.14),0 18px 48px rgba(32,38,43,.12);
+  --ring: 0 0 0 3px rgba(138,109,51,.22);
+  --glass: rgba(253,253,251,.85);
+  --code-bg: #f1efe9; --shadow: 0 10px 36px rgba(32,38,43,.10);
   color-scheme: light;
 }
 
 * { box-sizing:border-box; margin:0; padding:0; }
+html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
 html, body { min-height:100%; }
 body {
   background: var(--surface);
@@ -57,40 +88,134 @@ body {
   font-family: var(--font);
   line-height:1.55;
   -webkit-font-smoothing:antialiased;
+  text-rendering:optimizeLegibility;
   transition: background .25s, color .25s;
+  /* a página SEMPRE rola — nada é cortado em tela pequena */
+  min-height:100vh;
+  min-height:100dvh;
+  background-image:
+    radial-gradient(1100px 500px at 85% -10%, rgba(var(--accent-rgb),.05), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(99,197,134,.035), transparent 55%);
+  background-attachment: fixed;
+}
+html[data-theme="pesquisai-light"] body, html[data-theme="light"] body {
+  background-image:
+    radial-gradient(1100px 500px at 85% -10%, rgba(var(--accent-rgb),.06), transparent 60%),
+    radial-gradient(900px 600px at -10% 110%, rgba(46,125,50,.04), transparent 55%);
 }
 
-/* ── Cabeçalho: mesmo padrão do wrapper do UFVAI ── */
-header.ufvai-head {
-  width:100%;
-  background: var(--rail);
+/* ── pintura base do motor ── */
+::selection { background: rgba(var(--accent-rgb),.30); }
+::-webkit-scrollbar { width:8px; height:8px; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong); border-radius:99px;
+  border:2px solid transparent; background-clip:content-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: rgba(var(--accent-rgb),.55); }
+:focus-visible { outline:none; box-shadow: var(--ring); border-radius: var(--radius-sm); }
+button, .btn, .pill, .icon-btn, .ctl, .card, .tb-icon, .tb-btn {
+  transition: background var(--t), color var(--t), border-color var(--t),
+              box-shadow var(--t), transform var(--t), opacity var(--t);
+}
+/* alvos de toque mínimos do wrapper */
+button, .tb-btn, .tb-icon, .ctl { min-height:32px; min-width:32px; }
+
+/* ==========================================================================
+   HEADER — mesmo padrão do wrapper do UFVAI (pesquisai/index.html → #topbar)
+   ========================================================================== */
+#topbar {
+  position: sticky; top:0; z-index:9999;
+  height: var(--topbar-h);
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.25);
   border-bottom: 1px solid var(--line);
-  padding: .85rem 1.6rem;
-  display:flex; align-items:center; gap:.8rem;
+  display:flex; align-items:center;
+  padding: 0 18px; gap:14px;
 }
-header.ufvai-head .logo-waves {
-  display:grid; place-items:center;
-  color: var(--accent);
-  flex-shrink:0;
+#topbar .logo { display:flex; align-items:baseline; gap:2px; flex-shrink:0; min-width:0; }
+#topbar .logo-waves { display:grid; place-items:center; color:var(--accent); align-self:center; margin-right:6px; }
+#topbar .logo-waves svg { width:26px; height:22px; }
+#topbar .logo-p  { font-family:"Syne",var(--font-display); font-weight:800; font-size:17px; color:var(--ink); letter-spacing:-.5px; }
+#topbar .logo-ai { font-family:"Syne",var(--font-display); font-weight:700; font-size:17px; color:var(--accent); letter-spacing:-.5px; }
+#topbar .logo-tag {
+  margin-left:9px; font-size:10px; color:var(--ink-muted);
+  letter-spacing:.07em; padding:1px 6px;
+  border:1px solid var(--line); border-radius:3px; align-self:center;
+  white-space:nowrap;
 }
-header.ufvai-head .logo-waves svg { width:30px; height:26px; }
-header.ufvai-head .wordmark {
-  font-size:1.15rem; font-weight:700; letter-spacing:-.02em;
-  color: var(--ink);
-  text-transform: lowercase;
+#topbar .status {
+  display:flex; align-items:center; gap:7px;
+  font-size:11px; color:var(--ink-muted);
+  min-width:0; flex-shrink:1;
 }
-header.ufvai-head .sep { color:var(--ink-dim); margin:0 .15rem; }
-header.ufvai-head .section { color:var(--ink-muted); font-size:1rem; font-weight:600; }
-header.ufvai-head .spacer { flex:1; }
-header.ufvai-head a, header.ufvai-head button.link {
-  color:var(--ink-muted); text-decoration:none; font-size:.82rem;
-  background:none; border:none; cursor:pointer; font-family:var(--font);
-  padding:.35rem .6rem; border-radius:var(--radius-sm); transition:all var(--t);
+#topbar .status span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* O círculo do status só aparece quando há algo a informar. O VERDE é
+   exclusivo da conversa em curso (ouvindo ou assistente falando); `idle`
+   (sem sessão) e `paused` (microfone pausado/sem microfone) não mostram
+   círculo algum. */
+#topbar .status-dot {
+  width:7px; height:7px; border-radius:50%; flex-shrink:0;
+  display:none;
 }
-header.ufvai-head a:hover, header.ufvai-head button.link:hover {
+#topbar .status[data-state="online"] .status-dot,
+#topbar .status[data-state="speaking"] .status-dot {
+  display:block; background:var(--green);
+  animation: statusPulse 2.4s ease infinite;
+}
+#topbar .status[data-state="connecting"] .status-dot {
+  display:block; background:var(--amber);
+}
+#topbar .status[data-state="offline"] .status-dot {
+  display:block; background:var(--red);
+}
+@keyframes statusPulse {
+  0%,100% { box-shadow:0 0 0 0 rgba(99,197,134,.5); }
+  50%     { box-shadow:0 0 0 5px rgba(99,197,134,0); }
+}
+#topbar .sep { flex:1; min-width:0; }
+#topbar .tb-icons { display:flex; align-items:center; gap:4px; margin-left:6px; flex-shrink:0; }
+#topbar .tb-icon {
+  display:inline-flex; align-items:center; justify-content:center;
+  width:30px; height:30px; padding:0;
+  background:transparent; border:1px solid var(--line);
+  border-radius:var(--radius); cursor:pointer;
+  color:var(--ink-muted);
+}
+#topbar .tb-icon:hover {
+  background:var(--accent-dim); color:var(--accent);
+  border-color:rgba(var(--accent-rgb),.4);
+}
+#topbar .tb-icon:active { transform: scale(.94); }
+#topbar .tb-icon svg {
+  width:15px; height:15px; stroke:currentColor; fill:none;
+  stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0;
+}
+#topbar .tb-btn {
+  display:inline-flex; align-items:center; gap:7px;
+  padding:0 13px; height:30px; flex-shrink:0;
+  font-family:var(--font-sans); font-size:11px;
+  font-weight:500; letter-spacing:.04em;
+  border-radius:var(--radius); cursor:pointer;
+  border:1px solid; text-decoration:none; white-space:nowrap;
+}
+#topbar .tb-btn:active { transform: scale(.96); }
+#topbar .tb-btn svg {
+  width:13px; height:13px; stroke:currentColor; fill:none;
+  stroke-width:2; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0;
+}
+#topbar .btn-drive {
   color:var(--accent); background:var(--accent-dim);
+  border-color:rgba(var(--accent-rgb),.25);
 }
-header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; height:32px; padding:0; }
+#topbar .btn-drive:hover { background:var(--accent-glow); border-color:rgba(var(--accent-rgb),.5); }
+
+/* indicador de tema ativo — idêntico ao do wrapper */
+#topbar #theme-toggle[data-theme="pesquisai-light"] {
+  color: var(--amber); border-color: rgba(232,184,75,.4); background: var(--amber-dim);
+}
+#topbar #theme-toggle[data-theme="pesquisai"] { color: var(--ink-muted); }
+#topbar #theme-toggle[data-theme="pesquisai-light"] svg circle { fill: currentColor; }
 
 /* ── Cartões ── */
 .card {
@@ -98,7 +223,7 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--elev-1);
-  transition: border-color var(--t), transform var(--t), box-shadow var(--t);
+  max-width:100%;
 }
 .card:hover { border-color:var(--line-strong); }
 .card.selectable { cursor:pointer; }
@@ -114,6 +239,7 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
   border:none; font-weight:700; font-family:var(--font);
   padding:.65rem 1.25rem; border-radius:var(--radius-sm);
   cursor:pointer; font-size:.9rem;
+  display:inline-flex; align-items:center; justify-content:center; gap:.5rem;
   transition:filter var(--t), transform var(--t), box-shadow var(--t);
 }
 .btn:hover { filter:brightness(1.08); box-shadow:var(--accent-glow); }
@@ -123,8 +249,12 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
 .btn.secondary:hover { border-color:var(--accent); }
 .btn.confirm { background:var(--green); color:#06210f; }
 .btn.reject { background:var(--panel-2); color:var(--ink); border:1px solid var(--line); }
+.btn.sm { padding:.42rem .75rem; font-size:.8rem; }
+.btn svg { width:16px; height:16px; flex-shrink:0; }
+html[data-theme="pesquisai-light"] .btn.confirm,
+html[data-theme="light"] .btn.confirm { color:#fff; }
 
-/* ── Esfera com ondas de áudio (SVG animado) ── */
+/* ── Esfera com ondas de áudio ── */
 .orb {
   width:140px; height:140px; border-radius:50%;
   background:var(--grad);
@@ -133,6 +263,8 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
   transition:transform var(--t), box-shadow var(--t);
   user-select:none; color:#1a1206;
   position:relative; overflow:hidden;
+  border:none; padding:0; font-family:var(--font);
+  flex-shrink:0;
 }
 .orb:hover { transform:scale(1.04); }
 .orb.idle { box-shadow:var(--elev-1); }
@@ -145,11 +277,17 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
   transform-origin:center;
 }
 .orb.active .waves span { animation:wave 1s ease-in-out infinite; }
-.orb .waves span:nth-child(1){ animation-delay:0s }
-.orb .waves span:nth-child(2){ animation-delay:.12s }
-.orb .waves span:nth-child(3){ animation-delay:.24s }
-.orb .waves span:nth-child(4){ animation-delay:.36s }
-.orb .waves span:nth-child(5){ animation-delay:.48s }
+/* ondas guiadas pelo nível REAL do áudio (--level) */
+.orb.metered .waves span { animation:none; transform:scaleY(calc(.5 + var(--level) * 3)); }
+.orb.metered .waves span:nth-child(2) { transform:scaleY(calc(.5 + var(--level) * 2.2)); }
+.orb.metered .waves span:nth-child(4) { transform:scaleY(calc(.5 + var(--level) * 2.6)); }
+.orb.metered .waves span:nth-child(1),
+.orb.metered .waves span:nth-child(5) { transform:scaleY(calc(.5 + var(--level) * 1.5)); }
+.orb.active .waves span:nth-child(1){ animation-delay:0s }
+.orb.active .waves span:nth-child(2){ animation-delay:.12s }
+.orb.active .waves span:nth-child(3){ animation-delay:.24s }
+.orb.active .waves span:nth-child(4){ animation-delay:.36s }
+.orb.active .waves span:nth-child(5){ animation-delay:.48s }
 @keyframes wave {
   0%,100% { transform:scaleY(.5); }
   50%     { transform:scaleY(3.2); }
@@ -157,12 +295,14 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
 .orb .mic-icon { width:46px; height:46px; }
 .orb.active .mic-icon { display:none; }
 .orb:not(.active) .waves { display:none; }
+.orb.paused { filter:saturate(.35) brightness(.82); }
 
 /* ── Mensagens ── */
 .turn {
   padding:.6rem 1rem; border-radius:var(--radius-sm);
   line-height:1.5; font-size:.92rem; white-space:pre-wrap;
   animation:fade .2s ease;
+  overflow-wrap:anywhere; word-break:break-word;
 }
 @keyframes fade { from{opacity:0;transform:translateY(4px)} to{opacity:1;transform:none} }
 .turn.user { background:var(--panel-2); align-self:flex-end; max-width:88%; }
@@ -171,12 +311,13 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
 
 /* ── Cartão do comando ── */
 .cmdCard { background:linear-gradient(180deg,var(--green-dim),transparent); border-color:rgba(99,197,134,.4); }
-.cmdCard h2 { color:var(--green); font-size:.95rem; margin-bottom:.6rem; }
+.cmdCard h2 { color:var(--green); font-size:.95rem; margin-bottom:.6rem; font-family:var(--font-display); }
 .cmdText {
   background:var(--code-bg); border:1px solid var(--line);
   border-radius:var(--radius-sm); padding:1rem;
   font-family:var(--font-mono); font-size:.84rem;
   white-space:pre-wrap; max-height:300px; overflow-y:auto; color:var(--ink);
+  overflow-wrap:anywhere; word-break:break-word;
 }
 .cmd-actions { display:flex; gap:.6rem; flex-wrap:wrap; margin-top:.9rem; }
 
@@ -197,11 +338,290 @@ header.ufvai-head .theme-btn { display:grid; place-items:center; width:32px; hei
   border-radius:50%; animation:spin .9s linear infinite;
 }
 @keyframes spin { to{transform:rotate(360deg)} }
-
-/* ── Alternador de tema ── */
 .theme-toggle {
   display:inline-flex; align-items:center; gap:.45rem;
   color:var(--ink-muted); font-size:.8rem;
   background:none; border:none; cursor:pointer; font-family:var(--font);
 }
 .theme-toggle svg { width:16px; height:16px; }
+
+/* ==========================================================================
+   CONVERSA AO VIVO (/live) — TUDO escopado sob `.live`
+   ========================================================================== */
+.live {
+  width:100%; max-width:1180px; margin:0 auto;
+  padding: clamp(.8rem,2vw,1.4rem) clamp(.6rem,2vw,1rem)
+           calc(2rem + env(safe-area-inset-bottom,0px));
+  display:grid; gap:1.1rem;
+  grid-template-columns:minmax(0,340px) minmax(0,1fr);
+  align-items:start;
+}
+.live > .col { display:flex; flex-direction:column; gap:1.1rem; min-width:0; }
+
+.live .panel-head {
+  display:flex; align-items:center; gap:.6rem; flex-wrap:wrap;
+  padding:.75rem 1rem; border-bottom:1px solid var(--line);
+}
+.live .panel-title {
+  font-family: var(--font-display);
+  font-size:.82rem; font-weight:700; letter-spacing:.06em;
+  text-transform:uppercase; color:var(--ink-muted);
+  min-width:0; overflow-wrap:anywhere;
+}
+.live .panel-actions { margin-left:auto; display:flex; gap:.35rem; flex-shrink:0; }
+.live .panel-body { padding:1rem; min-width:0; }
+
+.live .stage {
+  background:var(--panel); border:1px solid var(--line);
+  border-radius:var(--radius); box-shadow:var(--elev-1);
+  padding:clamp(1rem,3vw,1.4rem) clamp(.8rem,3vw,1.2rem);
+  display:flex; flex-direction:column; align-items:center; gap:.9rem;
+  min-width:0;
+}
+.live .stage .orb { width:clamp(104px,32vw,150px); height:clamp(104px,32vw,150px); }
+.live .stage .state {
+  color:var(--ink-muted); min-height:1.4rem; text-align:center;
+  font-size:.9rem; max-width:100%; overflow-wrap:anywhere;
+}
+.live .level {
+  width:100%; max-width:240px; height:6px; border-radius:99px;
+  background:var(--panel-2); overflow:hidden; border:1px solid var(--line);
+}
+.live .level > i {
+  display:block; height:100%; width:100%;
+  background:linear-gradient(90deg,var(--green),var(--accent));
+  transform-origin:left center;
+  transform:scaleX(var(--level));
+  transition:transform .08s linear;
+}
+.live .statusbar { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; justify-content:center; width:100%; }
+.live .conn {
+  display:inline-flex; align-items:center; gap:.45rem;
+  font-size:.74rem; font-weight:600; letter-spacing:.03em;
+  padding:.3rem .7rem; border-radius:99px;
+  background:var(--panel-2); color:var(--ink-muted); border:1px solid var(--line);
+  max-width:100%;
+}
+.live .conn .dot { width:7px; height:7px; border-radius:50%; background:var(--ink-dim); flex-shrink:0; }
+.live .conn[data-state="connecting"] .dot { background:var(--amber); animation:pulse 1.2s ease-in-out infinite; }
+.live .conn[data-state="online"] { color:var(--green); border-color:rgba(99,197,134,.35); background:var(--green-dim); }
+.live .conn[data-state="online"] .dot { background:var(--green); }
+.live .conn[data-state="speaking"] { color:var(--accent); border-color:rgba(var(--accent-rgb),.4); background:var(--accent-dim); }
+.live .conn[data-state="speaking"] .dot { background:var(--accent); animation:pulse 1s ease-in-out infinite; }
+.live .conn[data-state="offline"] { color:var(--red); border-color:rgba(229,126,126,.35); background:var(--red-dim); }
+.live .conn[data-state="offline"] .dot { background:var(--red); }
+.live .conn[data-state="paused"] { color:var(--ink-dim); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+.live .controls { display:flex; gap:.5rem; justify-content:center; flex-wrap:wrap; }
+.live .ctl {
+  display:inline-grid; place-items:center;
+  width:44px; height:44px; border-radius:var(--radius-sm);
+  background:var(--panel-2); color:var(--ink);
+  border:1px solid var(--line); cursor:pointer;
+}
+.live .ctl:hover { border-color:var(--accent); color:var(--accent); }
+.live .ctl svg { width:20px; height:20px; }
+.live .ctl[aria-pressed="true"] { background:var(--accent-dim); border-color:var(--accent); color:var(--accent); }
+.live .ctl.off { color:var(--red); border-color:rgba(229,126,126,.4); background:var(--red-dim); }
+.live .ctl:disabled { opacity:.4; cursor:not-allowed; }
+
+/* etapas do fluxo — o stepper ocupa a LARGURA TOTAL (acima das colunas).
+   No celular: número sobre o rótulo (coluna), para o rótulo caber inteiro.
+   No desktop: número e rótulo lado a lado. O rótulo NUNCA é truncado: se
+   faltar espaço, quebra em duas linhas. O `title` de cada etapa continua
+   disponível para quem quiser confirmar passando o mouse. */
+.live > .stepper { grid-column:1 / -1; }
+.live .stepper {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:.4rem; width:100%;
+  padding:.75rem .7rem; background:var(--panel-2);
+  border:1px solid var(--line); border-radius:var(--radius-sm);
+  min-width:0; list-style:none; margin:0;
+}
+.live .step {
+  display:flex; flex-direction:column; align-items:center; gap:.35rem;
+  min-width:0; text-align:center;
+  font-size:.72rem; color:var(--ink-dim); font-weight:600;
+  cursor:default;
+}
+.live .step .n {
+  display:grid; place-items:center; flex-shrink:0;
+  width:20px; height:20px; border-radius:50%;
+  background:var(--panel); border:1px solid var(--line-strong);
+  font-size:.68rem; font-family:var(--font-mono); color:var(--ink-dim);
+}
+.live .step .t {
+  max-width:100%;
+  white-space:normal;            /* NUNCA corta com reticências */
+  overflow-wrap:anywhere;        /* palavra longa quebra em vez de estourar */
+  hyphens:auto;
+  line-height:1.25;
+  overflow:visible; text-overflow:clip;
+}
+.live .step.done { color:var(--ink-muted); }
+.live .step.done .n { background:var(--green-dim); border-color:rgba(99,197,134,.45); color:var(--green); }
+.live .step.active { color:var(--ink); }
+.live .step.active .n { background:var(--accent); border-color:var(--accent); color:#1a1206; font-weight:700; }
+/* desktop: há largura de sobra — número e rótulo lado a lado */
+@media (min-width:901px) {
+  .live .step { flex-direction:row; justify-content:center; gap:.5rem; }
+  .live .step .t { text-align:left; }
+}
+
+.live .hint { font-size:.72rem; color:var(--ink-dim); text-align:center; line-height:1.7; }
+.live .kbd {
+  display:inline-block; padding:.05rem .38rem; border-radius:4px;
+  border:1px solid var(--line-strong); background:var(--panel-2);
+  font-family:var(--font-mono); font-size:.68rem; color:var(--ink-muted);
+}
+.live .lead { color:var(--ink-muted); font-size:.86rem; line-height:1.6; overflow-wrap:anywhere; }
+.live .lead b { color:var(--ink); font-weight:600; }
+
+/* transcrição */
+.live .transcript {
+  display:flex; flex-direction:column; gap:.7rem;
+  padding:1rem; overflow-y:auto; overscroll-behavior:contain;
+  min-height:170px;
+  max-height:clamp(170px,42vh,520px);
+}
+.live .transcript .turn { max-width:92%; }
+.live .turn .who {
+  display:block; font-size:.68rem; font-weight:700; letter-spacing:.08em;
+  text-transform:uppercase; color:var(--ink-dim); margin-bottom:.25rem;
+}
+.live .turn.user .who { color:var(--accent); }
+.live .turn.assistant .who { color:var(--green); }
+.live .turn.sys { text-align:center; font-size:.76rem; }
+.live .empty {
+  margin:auto; text-align:center; color:var(--ink-dim);
+  font-size:.86rem; max-width:320px; line-height:1.6;
+}
+.live .empty svg { width:34px; height:34px; color:var(--accent); opacity:.55; margin-bottom:.5rem; }
+
+/* compositor de texto */
+.live .composer {
+  display:flex; gap:.6rem; align-items:flex-end; flex-wrap:wrap;
+  padding:.8rem 1rem; border-top:1px solid var(--line);
+  background:var(--panel);
+}
+.live .composer textarea {
+  flex:1 1 160px; min-width:0;
+  min-height:44px; max-height:160px; resize:vertical;
+  padding:.6rem .8rem; border-radius:var(--radius-sm);
+  border:1px solid var(--line); background:var(--panel-2); color:var(--ink);
+  font-family:var(--font); font-size:.88rem; line-height:1.5;
+}
+.live .composer textarea:focus { border-color:rgba(var(--accent-rgb),.55); box-shadow:var(--ring); outline:none; }
+.live .composer textarea::placeholder { color:var(--ink-dim); }
+.live .composer .send { flex:0 0 auto; height:44px; padding:0 1rem; }
+.live .composer .send svg { width:18px; height:18px; }
+
+/* cartão do comando (extras da conversa ao vivo) */
+.live .cmd-meta {
+  display:flex; align-items:center; gap:.6rem; flex-wrap:wrap;
+  margin-top:.6rem; font-size:.75rem; color:var(--ink-dim);
+  font-family:var(--font-mono);
+}
+.live .cmdEdit {
+  width:100%; min-height:140px; resize:vertical; padding:.8rem .9rem;
+  border-radius:var(--radius-sm); border:1px solid var(--line);
+  background:var(--code-bg); color:var(--ink);
+  font-family:var(--font-mono); font-size:.84rem; line-height:1.5;
+}
+.live .cmdEdit:focus { border-color:rgba(var(--accent-rgb),.55); box-shadow:var(--ring); outline:none; }
+.live #cmdEditBox { display:none; margin-top:.8rem; }
+
+/* avisos e resultado */
+.live .note {
+  display:none; margin-top:.9rem; padding:.7rem 1rem; border-radius:var(--radius-sm);
+  background:var(--accent-dim); color:var(--ink); font-size:.86rem;
+  border:1px solid rgba(var(--accent-rgb),.25);
+  overflow-wrap:anywhere;
+}
+.live .note.ok { background:var(--green-dim); border-color:rgba(99,197,134,.3); }
+.live .note.err { background:var(--red-dim); border-color:rgba(229,126,126,.3); }
+.live #resultBox { display:none; }
+.live #resultBox h3 { color:var(--accent); font-size:.86rem; margin-bottom:.5rem; font-family:var(--font-display); }
+.live #resultText {
+  background:var(--code-bg); border:1px solid var(--line);
+  border-radius:var(--radius-sm); padding:.9rem;
+  font-family:var(--font-mono); font-size:.82rem;
+  white-space:pre-wrap; max-height:300px; overflow:auto; color:var(--ink);
+  overflow-wrap:anywhere; word-break:break-word;
+}
+.live .result-actions { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.8rem; }
+
+/* ── movimento reduzido ── */
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after {
+    animation-duration:.001ms !important; animation-iteration-count:1 !important;
+    transition-duration:.001ms !important; scroll-behavior:auto !important;
+  }
+  .orb:hover, .card.selectable:hover { transform:none; }
+}
+
+/* ==========================================================================
+   RESPONSIVIDADE — a tela cabe em qualquer tamanho, sem cortes
+   Breakpoints espelhando os do wrapper do UFVAI.
+   ========================================================================== */
+@media (max-width:1023px) {
+  #topbar { padding:0 12px; gap:8px; }
+  #topbar .logo-tag { display:none; }
+}
+@media (max-width:900px) {
+  .live { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:767px) {
+  html, body { font-size:14px; }
+  #topbar { padding:0 8px; gap:6px; }
+  #topbar .logo-p, #topbar .logo-ai { font-size:15px; }
+  #topbar .status { display:none; }
+  #topbar .tb-btn .lb { display:none; }      /* vira botão só de ícone */
+  #topbar .tb-btn { padding:0 9px; }
+  #topbar .tb-icons { margin-left:auto; gap:3px; }
+  #topbar .tb-icon { width:32px; height:32px; }
+  #topbar .tb-icon svg { width:14px; height:14px; }
+  .live .panel-body { padding:.85rem; }
+  .live .transcript { padding:.85rem; }
+  .live .composer { padding:.7rem .85rem; }
+}
+@media (max-width:520px) {
+  /* os rótulos das etapas NUNCA são escondidos: o stepper é vertical e o
+     texto quebra em duas linhas se precisar */
+  .live .stepper { padding:.65rem .5rem; gap:.25rem; }
+  .live .step { font-size:.68rem; gap:.3rem; }
+  .live .step .n { width:19px; height:19px; font-size:.64rem; }
+}
+@media (max-width:479px) {
+  #topbar { padding:0 4px; gap:4px; }
+  #topbar .logo-waves { margin-right:3px; }
+  #topbar .logo-waves svg { width:22px; height:19px; }
+  #topbar .logo-p, #topbar .logo-ai { font-size:13px; }
+  #topbar .tb-icon { width:30px; height:30px; }
+  #topbar .tb-icon svg { width:13px; height:13px; }
+  .live { gap:.85rem; }
+  .live .ctl { width:40px; height:40px; }
+  .live .stage { gap:.7rem; }
+  .live .transcript .turn { max-width:96%; }
+  .live .btn { padding:.6rem .9rem; }
+  .live .cmd-actions .btn, .live .result-actions .btn { flex:1 1 auto; }
+  /* etapas continuam legíveis no celular */
+  .live .stepper { padding:.6rem .35rem; gap:.15rem; }
+  .live .step { font-size:.66rem; gap:.25rem; }
+  .live .step .n { width:18px; height:18px; font-size:.62rem; }
+}
+/* telas muito estreitas: o cabeçalho não pode transbordar */
+@media (max-width:340px) {
+  #topbar .logo-waves { display:none; }
+  #topbar .tb-btn { padding:0 7px; }
+}
+/* paisagem em celular: altura curta — compacta o palco */
+@media (max-height:520px) and (orientation:landscape) {
+  #topbar { height:40px; }
+  .live .stage { padding:.7rem .8rem; gap:.55rem; }
+  .live .stage .orb { width:92px; height:92px; }
+  .live .hint, .live .lead { display:none; }
+  .live .transcript { max-height:clamp(120px,52vh,260px); min-height:120px; }
+}

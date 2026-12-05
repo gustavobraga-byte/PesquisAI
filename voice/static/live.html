@@ -1,99 +1,208 @@
 <!DOCTYPE html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="pt-BR" data-theme="pesquisai">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#141c24">
 <title>UFVAI — Conversa ao vivo</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700&family=Montserrat:wght@400;500;600;700&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="ufvai.css">
 <style>
-  main { width:100%; max-width:760px; margin:0 auto; padding:1.6rem 1rem 3rem;
-         display:flex; flex-direction:column; align-items:center; }
-  .sub { color:var(--ink-muted); font-size:.87rem; margin-bottom:1.4rem; text-align:center; max-width:580px; }
-  .orb { width:150px; height:150px; margin-bottom:.6rem; }
-  #state { color:var(--ink-muted); min-height:1.4rem; text-align:center; font-size:.9rem; margin-bottom:.9rem; }
-  .row { display:flex; gap:.7rem; flex-wrap:wrap; justify-content:center; margin-bottom:1.3rem; }
-  #log { width:100%; display:flex; flex-direction:column; gap:.6rem; }
-  #cmdCard { display:none; width:100%; margin-top:1.2rem; padding:1.2rem; }
-  #executeStatus { display:none; margin-top:.9rem; padding:.7rem 1rem; border-radius:var(--radius-sm);
-                   background:var(--accent-dim); color:var(--ink); font-size:.86rem; }
-  #resultBox { display:none; margin-top:1rem; padding:1rem; max-height:300px; overflow:auto; font-size:.85rem; }
-  #resultBox h3 { color:var(--accent); font-size:.86rem; margin-bottom:.5rem; }
-  #modelNote { display:none; margin-top:.7rem; padding:.6rem .9rem; border-radius:var(--radius-sm);
-               background:var(--accent-dim); color:var(--ink); font-size:.83rem; }
+  /* ── específico da conversa ao vivo (o restante está em ufvai.css, escopado
+     sob `.live`, para não vazar para key.html / local.html / start.html) ── */
+  #cmdCard { display:none; }
+  #cmdCard .panel-body { padding:1.2rem; }
   /* Painel de arquivo/texto — aparece SOMENTE quando o bot pede (request_file). */
-  #fileCard { display:none; width:100%; margin-top:1.2rem; padding:1.2rem; }
-  #fileCard h2 { color:var(--accent); font-size:.95rem; margin-bottom:.35rem; }
+  #fileCard { display:none; width:100%; }
+  #fileCard h2 { color:var(--accent); font-size:.95rem; margin-bottom:.35rem; font-family:var(--font-display); }
   #fileHint { color:var(--ink-muted); font-size:.86rem; margin-bottom:.9rem; }
   .file-options { margin-bottom:0; }
   #fileInput { display:none; }
   #pasteBox { display:none; margin-top:.9rem; }
   #pasteText { width:100%; min-height:110px; resize:vertical; padding:.7rem .8rem;
                border-radius:var(--radius-sm); border:1px solid var(--line);
-               background:var(--surface-2, var(--surface)); color:var(--ink);
+               background:var(--panel-2); color:var(--ink);
                font-family:inherit; font-size:.86rem; }
+  #pasteText:focus { border-color:rgba(var(--accent-rgb),.55); box-shadow:var(--ring); outline:none; }
 </style>
 </head>
 <body>
 <div id="header"></div>
-<main>
-  <p class="sub">Fale naturalmente sobre seu trabalho. O assistente conduz uma
-  <b>entrevista</b>, esclarece o que você precisa e ao final pergunta se o comando
-  está aprovado — se sim, ele copia e executa no UFVAI automaticamente.</p>
 
-  <div class="orb idle" id="orb">
-    <svg class="mic-icon" viewBox="0 0 48 48" fill="currentColor"><rect x="18" y="7" width="12" height="24" rx="6"/><path d="M12 23a12 12 0 0 0 24 0M24 35v6M18 41h12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>
-    <div class="waves"><span></span><span></span><span></span><span></span><span></span></div>
-  </div>
-  <div id="state">Iniciando…</div>
-  <div class="row">
-    <button class="btn secondary" id="muteBtn">Silenciar voz</button>
-    <button class="btn secondary" id="restartBtn">Reiniciar conversa</button>
-  </div>
+<main class="live">
+  <!-- ══ ETAPAS — largura total, acima das duas colunas ══ -->
+  <ol class="stepper" id="stepper" aria-label="Etapas da conversa">
+    <li class="step active" data-step="1" title="Etapa 1 de 4 — Conversa"
+        aria-label="Etapa 1 de 4: Conversa"><span class="n" aria-hidden="true">1</span><span class="t">Conversa</span></li>
+    <li class="step" data-step="2" title="Etapa 2 de 4 — Comando"
+        aria-label="Etapa 2 de 4: Comando"><span class="n" aria-hidden="true">2</span><span class="t">Comando</span></li>
+    <li class="step" data-step="3" title="Etapa 3 de 4 — Execução"
+        aria-label="Etapa 3 de 4: Execução"><span class="n" aria-hidden="true">3</span><span class="t">Execução</span></li>
+    <li class="step" data-step="4" title="Etapa 4 de 4 — Resultado"
+        aria-label="Etapa 4 de 4: Resultado"><span class="n" aria-hidden="true">4</span><span class="t">Resultado</span></li>
+  </ol>
 
-  <div id="log"></div>
+  <!-- ══ COLUNA 1 — palco: microfone, estado, controles ══ -->
+  <div class="col">
+    <section class="stage" id="stage" aria-label="Controle da conversa">
+      <button class="orb idle" id="orb" type="button"
+              aria-label="Microfone — clique para pausar ou retomar a escuta">
+        <svg class="mic-icon" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true"><rect x="18" y="7" width="12" height="24" rx="6"/><path d="M12 23a12 12 0 0 0 24 0M24 35v6M18 41h12" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>
+        <div class="waves" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      </button>
 
-  <div id="cmdCard" class="card cmdCard">
-    <h2>Comando para o UFVAI</h2>
-    <div id="cmdText" class="cmdText"></div>
-    <div class="cmd-actions">
-      <button class="btn confirm" id="approveBtn">Aprovar e executar</button>
-      <button class="btn reject" id="rejectBtn">Ajustar</button>
-      <button class="btn secondary" id="copyBtn">Copiar</button>
-    </div>
-  </div>
+      <div class="level" aria-hidden="true"><i id="levelBar"></i></div>
 
-  <!-- Só é exibido quando a assistente chama a ferramenta solicitar_arquivo. -->
-  <div id="fileCard" class="card">
-    <h2>Envie seu arquivo ou cole o texto</h2>
-    <div id="fileHint"></div>
-    <div class="row file-options">
-      <button class="btn secondary" id="uploadBtn">📎 Subir arquivo</button>
-      <button class="btn secondary" id="pasteBtn">📝 Colar texto</button>
-      <button class="btn secondary" id="cancelFileBtn">Cancelar</button>
-    </div>
-    <input type="file" id="fileInput">
-    <div id="pasteBox">
-      <textarea id="pasteText" placeholder="Cole aqui o conteúdo do seu documento, tabela ou lista…"></textarea>
-      <div class="row" style="margin-top:.6rem;margin-bottom:0">
-        <button class="btn confirm" id="sendPasteBtn">Enviar texto</button>
+      <div class="state" id="state" role="status" aria-live="polite">Iniciando…</div>
+
+      <div class="statusbar">
+        <span class="conn" id="conn" data-state="connecting">
+          <span class="dot" aria-hidden="true"></span><span id="connText">Conectando</span>
+        </span>
       </div>
-    </div>
+
+      <div class="controls">
+        <button class="ctl" id="micBtn" type="button" aria-pressed="true"
+                title="Microfone (M)" aria-label="Microfone">
+          <span id="micIcon"></span>
+        </button>
+        <button class="ctl" id="muteBtn" type="button" aria-pressed="false"
+                title="Voz do assistente (V)" aria-label="Voz do assistente">
+          <span id="spkIcon"></span>
+        </button>
+        <button class="ctl" id="restartBtn" type="button"
+                title="Reiniciar conversa" aria-label="Reiniciar conversa"></button>
+        <button class="ctl" id="reconnectBtn" type="button" hidden
+                title="Reconectar" aria-label="Reconectar"></button>
+      </div>
+
+      <p class="hint">
+        <span class="kbd">M</span> microfone · <span class="kbd">V</span> voz ·
+        <span class="kbd">Esc</span> fechar painéis
+      </p>
+    </section>
+
+    <p class="lead">
+      Fale naturalmente sobre seu trabalho. A assistente conduz uma <b>entrevista</b>,
+      esclarece o que você precisa e, ao final, pergunta se o comando está aprovado —
+      se sim, ela <b>copia e executa no UFVAI</b> automaticamente.
+    </p>
   </div>
 
-  <div id="modelNote"></div>
-  <div id="executeStatus"></div>
-  <div id="resultBox" class="card">
-    <h3>Resultado do UFVAI</h3>
-    <div id="resultText"></div>
+  <!-- ══ COLUNA 2 — transcrição, comando, anexos, resultado ══ -->
+  <div class="col">
+    <section class="card" id="transcriptCard">
+      <div class="panel-head">
+        <span class="panel-title">Transcrição</span>
+        <div class="panel-actions">
+          <button class="btn sm secondary" id="clearLogBtn" type="button" title="Limpar a transcrição">
+            <span id="trashIcon"></span> Limpar
+          </button>
+        </div>
+      </div>
+      <div class="transcript" id="log" role="log" aria-live="polite" aria-relevant="additions text">
+        <div class="empty">
+          <span class="empty-ic"></span>
+          <div>A conversa aparece aqui. Fale ou escreva para começar.</div>
+        </div>
+      </div>
+      <form class="composer" id="composer" autocomplete="off">
+        <textarea id="textInput" rows="1" aria-label="Escrever mensagem"
+                  placeholder="Prefere escrever? Digite aqui — Enter envia, Shift+Enter quebra a linha."></textarea>
+        <button class="btn send" id="sendBtn" type="submit" title="Enviar (Enter)" aria-label="Enviar mensagem">
+          <span id="sendIcon"></span>
+        </button>
+      </form>
+    </section>
+
+    <section id="cmdCard" class="card cmdCard" aria-label="Comando para o UFVAI">
+      <div class="panel-head">
+        <span class="panel-title">Comando para o UFVAI</span>
+        <div class="panel-actions">
+          <button class="btn sm secondary" id="copyBtn" type="button">Copiar</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div id="cmdText" class="cmdText"></div>
+        <div id="cmdEditBox">
+          <textarea id="cmdEdit" class="cmdEdit" aria-label="Editar o comando"></textarea>
+          <div class="cmd-actions">
+            <button class="btn confirm" id="saveEditBtn" type="button">Salvar edição</button>
+            <button class="btn secondary" id="cancelEditBtn" type="button">Cancelar</button>
+          </div>
+        </div>
+        <div class="cmd-meta">
+          <span id="cmdCount">0 caracteres</span>
+          <span>·</span>
+          <span id="cmdState">aguardando sua aprovação</span>
+        </div>
+        <div class="cmd-actions">
+          <button class="btn confirm" id="approveBtn" type="button">Aprovar e executar</button>
+          <button class="btn reject" id="rejectBtn" type="button">Pedir ajuste</button>
+          <button class="btn secondary" id="editBtn" type="button">Editar texto</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Só é exibido quando a assistente chama a ferramenta solicitar_arquivo. -->
+    <section id="fileCard" class="card" aria-label="Enviar arquivo ou texto">
+      <div class="panel-body">
+        <h2>Envie seu arquivo ou cole o texto</h2>
+        <div id="fileHint"></div>
+        <div class="row file-options" style="display:flex;gap:.6rem;flex-wrap:wrap">
+          <button class="btn secondary" id="uploadBtn" type="button">📎 Subir arquivo</button>
+          <button class="btn secondary" id="pasteBtn" type="button">📝 Colar texto</button>
+          <button class="btn secondary" id="cancelFileBtn" type="button">Cancelar</button>
+        </div>
+        <input type="file" id="fileInput">
+        <div id="pasteBox">
+          <textarea id="pasteText" placeholder="Cole aqui o conteúdo do seu documento, tabela ou lista…"></textarea>
+          <div class="cmd-actions">
+            <button class="btn confirm" id="sendPasteBtn" type="button">Enviar texto</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="modelNote" class="note"></div>
+    <div id="executeStatus" class="note" role="status" aria-live="polite"></div>
+
+    <section id="resultBox" class="card" aria-label="Resultado do UFVAI">
+      <div class="panel-head">
+        <span class="panel-title">Resultado do UFVAI</span>
+        <div class="panel-actions">
+          <button class="btn sm secondary" id="copyResultBtn" type="button">Copiar</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div id="resultText"></div>
+        <div class="result-actions">
+          <a class="btn secondary" id="openEngineBtn" href="/" target="_blank" rel="noopener" hidden>
+            Abrir no UFVAI
+          </a>
+        </div>
+      </div>
+    </section>
   </div>
 </main>
 
 <script src="common.js"></script>
 <script>
 document.getElementById('header').innerHTML = ufvaiHeader('Conversa');
-const orb=document.getElementById('orb'), stateEl=document.getElementById('state'), logEl=document.getElementById('log');
+document.getElementById('micIcon').innerHTML      = ufvaiIcon('mic');
+document.getElementById('spkIcon').innerHTML      = ufvaiIcon('speaker');
+document.getElementById('restartBtn').innerHTML   = ufvaiIcon('restart');
+document.getElementById('reconnectBtn').innerHTML = ufvaiIcon('restart');
+document.getElementById('sendIcon').innerHTML     = ufvaiIcon('send');
+document.getElementById('trashIcon').innerHTML    = ufvaiIcon('trash');
+{const ic=document.querySelector('#log .empty-ic');if(ic)ic.innerHTML=ufvaiIcon('wavesLogo');}
+
+const root=document.documentElement;
+const orb=document.getElementById('orb'), stateEl=document.getElementById('state'),
+      logEl=document.getElementById('log'), connEl=document.getElementById('conn'),
+      connText=document.getElementById('connText'), stageEl=document.getElementById('stage');
 let ws,audioCtx,micStream,workletNode,micActive=false,connected=false,muted=false,playCtx,playTime=0;
 /* v0.7.13 item 1 — proteção anti-eco INDEPENDENTE de navegador.
    echoCancellation falha em alguns navegadores (Safari/Firefox e quando
@@ -104,15 +213,87 @@ let ttsActive=false,ttsTailUntil=0,playingChunks=0,echoSupported=true;
 let currentAssistant=null,cmdBuffer='',cmdShown=false,awaitingConfirm=false;
 // Trava: o painel de arquivo/texto só existe depois que o BOT pede (request_file).
 let fileRequested=false;
+// Só é possível pausar/retomar o microfone depois que ele foi aberto com sucesso.
+let micReady=false;
 
-function log(role,text){const d=document.createElement('div');d.className='turn '+role;
-  d.textContent=text;logEl.appendChild(d);d.scrollIntoView({behavior:'smooth'});return d;}
-function setOrb(active){orb.classList.toggle('active',active);orb.classList.toggle('listening',active&&!muted);}
+/* ── nível de áudio real (microfone / voz do assistente) ─────────────── */
+let lvlPending=0,lvlRaf=0;
+function setLevel(v,src){
+  lvlPending=Math.max(0,Math.min(1,v));
+  if(src)stageEl.dataset.src=src;
+  if(!lvlRaf)lvlRaf=requestAnimationFrame(()=>{
+    lvlRaf=0;root.style.setProperty('--level',lvlPending.toFixed(3));
+  });
+}
+function rmsOf(pcm){
+  if(!pcm||!pcm.length)return 0;
+  let s=0;for(let i=0;i<pcm.length;i++){const v=pcm[i]/32768;s+=v*v;}
+  return Math.sqrt(s/pcm.length);
+}
+
+/* ── transcrição ─────────────────────────────────────────────────────── */
+function hora(){const d=new Date();
+  return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
+function nearBottom(){return logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<80;}
+function scrollLog(force){
+  if(force||nearBottom())logEl.scrollTop=logEl.scrollHeight;}
+function txtOf(el){return (el&&el.querySelector('.txt'))||el;}
+function showEmpty(){
+  const e=document.createElement('div');e.className='empty';
+  const ic=document.createElement('span');ic.className='empty-ic';ic.innerHTML=ufvaiIcon('wavesLogo');
+  const tx=document.createElement('div');tx.textContent='A conversa aparece aqui. Fale ou escreva para começar.';
+  e.appendChild(ic);e.appendChild(tx);logEl.appendChild(e);
+}
+function log(role,text){
+  const empty=logEl.querySelector('.empty');if(empty)empty.remove();
+  const d=document.createElement('div');d.className='turn '+role;
+  if(role!=='sys'){
+    const who=document.createElement('span');who.className='who';
+    who.textContent=(role==='user'?'Você':'UFVAI')+' · '+hora();
+    d.appendChild(who);
+  }
+  const t=document.createElement('span');t.className='txt';t.textContent=text||'';
+  d.appendChild(t);
+  logEl.appendChild(d);scrollLog(role!=='assistant');
+  return d;
+}
+
+/* ── estado de conexão ───────────────────────────────────────────────── */
+function setConn(state,label){
+  connEl.dataset.state=state;
+  connText.textContent=label;
+  document.getElementById('reconnectBtn').hidden=(state!=='offline');
+  // espelha o estado no cabeçalho (ponto + texto), no padrão do UFVAI
+  if(window.ufvaiSetStatus)ufvaiSetStatus(label,state);
+}
+function setOrb(active){
+  orb.classList.toggle('active',active);
+  orb.classList.toggle('listening',active&&!muted&&!ttsActive);
+}
+function setStep(n){
+  document.querySelectorAll('#stepper .step').forEach(el=>{
+    const i=Number(el.dataset.step);
+    el.classList.toggle('done',i<n);
+    el.classList.toggle('active',i===n);
+    if(i===n)el.setAttribute('aria-current','step');
+    else el.removeAttribute('aria-current');
+  });
+}
+function syncMicBtn(){
+  const b=document.getElementById('micBtn');
+  b.setAttribute('aria-pressed',String(micActive));
+  b.classList.toggle('off',!micActive);
+  document.getElementById('micIcon').innerHTML=ufvaiIcon(micActive?'mic':'micOff');
+  orb.classList.toggle('paused',!micActive);
+}
 
 async function startMic(){
+  // Tentativa limpa: fecha eventual captura/contexto de uma tentativa anterior.
+  if(audioCtx){try{await audioCtx.close();}catch(e){} audioCtx=null;}
+  if(micStream){micStream.getTracks().forEach(t=>t.stop());micStream=null;}
   const constraints={audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}};
   micStream=await navigator.mediaDevices.getUserMedia(constraints);
-  // Alguns navegadores ignoram as constraints na abertura: reaplica e verifica.
+  //Alguns navegadores ignoram as constraints na abertura: reaplica e verifica.
   const track=micStream.getAudioTracks()[0];
   if(track&&track.applyConstraints){try{await track.applyConstraints(constraints.audio);}
     catch(e){console.info('[v0.7.13] applyConstraints ignorado:',e.message);}}
@@ -131,10 +312,13 @@ async function startMic(){
   workletNode.port.onmessage=e=>{
     // v0.7.13: NUNCA envia áudio enquanto o assistente fala (eco),
     // nem nos 300 ms seguintes (cauda do alto-falante).
+    const pcm=new Int16Array(e.data);
     if(ws&&ws.readyState===1&&micActive&&!ttsActive&&Date.now()>=ttsTailUntil)ws.send(e.data);
+    if(micActive&&!ttsActive)setLevel(rmsOf(pcm)*4.5,'mic');
   };
   src.connect(workletNode);workletNode.connect(audioCtx.destination);
-  micActive=true;setOrb(true);
+  micActive=true;micReady=true;setOrb(true);syncMicBtn();
+  orb.classList.add('metered');
 }
 function playPCM(b64){
   if(muted)return;
@@ -147,29 +331,47 @@ function playPCM(b64){
   const s=playCtx.createBufferSource();s.buffer=buf;s.connect(playCtx.destination);
   const now=playCtx.currentTime;if(playTime<now)playTime=now+.05;
   s.start(playTime);playTime+=buf.duration;
-  orb.classList.add('speaking');
+  orb.classList.add('speaking');setConn('speaking','Assistente falando');
+  setLevel(rmsOf(pcm)*4.5,'tts');
   s.onended=()=>{
     playingChunks=Math.max(0,playingChunks-1);
     if(playCtx&&playCtx.currentTime>=playTime-.05)orb.classList.remove('speaking');
-    if(playingChunks===0){ttsActive=false;ttsTailUntil=Date.now()+300;}
+    if(playingChunks===0){ttsActive=false;ttsTailUntil=Date.now()+300;
+      setLevel(0);setOrb(micActive);
+      // respeita o microfone pausado: sem ele não há conversa em curso
+      if(connected)setConn(micActive?'online':'paused',
+        micActive?'Conectado':'Microfone pausado');}
   };
 }
 function stopPlayback(){playTime=0;if(playCtx){playCtx.close();playCtx=null;}
-  orb.classList.remove('speaking');playingChunks=0;ttsActive=false;ttsTailUntil=Date.now()+300;}
+  orb.classList.remove('speaking');playingChunks=0;ttsActive=false;ttsTailUntil=Date.now()+300;
+  setLevel(0);}
+
+/* ── cartão do comando ───────────────────────────────────────────────── */
+function updateCmdMeta(){
+  const t=document.getElementById('cmdText').textContent||'';
+  const n=t.length,pal=t.trim()?t.trim().split(/\s+/).length:0;
+  document.getElementById('cmdCount').textContent=n+' caractere'+(n===1?'':'s')+' · '+pal+' palavra'+(pal===1?'':'s');
+}
 function maybeShowCommand(){
   const m=cmdBuffer.match(/<<<COMANDO_UFVAI>>>([\s\S]*?)<<<FIM_COMANDO>>>/);
   if(m){const txt=m[1].trim();
     if(!cmdShown||document.getElementById('cmdText').textContent!==txt){
       cmdShown=true;awaitingConfirm=true;document.getElementById('cmdText').textContent=txt;
       document.getElementById('cmdCard').style.display='block';
-      document.getElementById('cmdCard').scrollIntoView({behavior:'smooth'});}}
+      document.getElementById('cmdState').textContent='aguardando sua aprovação';
+      updateCmdMeta();setStep(2);
+      document.getElementById('cmdCard').scrollIntoView({behavior:'smooth',block:'nearest'});}}
 }
 async function copyAndApprove(text){
   try{await navigator.clipboard.writeText(text);}catch{const t=document.createElement('textarea');
     t.value=text;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove();}
   awaitingConfirm=false;
   const st=document.getElementById('executeStatus');st.style.display='block';
+  st.className='note';
   st.innerHTML='<span class="spinner"></span> Comando copiado. Executando no UFVAI…';
+  document.getElementById('cmdState').textContent='aprovado — em execução';
+  setStep(3);
 }
 function sendText(t,silent){if(!t.trim()||!connected)return;if(!silent)log('user',t);
   ws.send(JSON.stringify({type:'text',text:t}));}
@@ -219,31 +421,126 @@ document.getElementById('cancelFileBtn').onclick=()=>{
   hideFileCard();sendText('Não vou enviar arquivo nem texto; podemos continuar de outra forma.',true);
 };
 
+/* ── ações do cartão do comando ─────────────────────────────────────── */
+function closeEdit(){document.getElementById('cmdEditBox').style.display='none';}
 document.getElementById('copyBtn').onclick=async()=>{
-  await navigator.clipboard.writeText(document.getElementById('cmdText').textContent);
-  document.getElementById('copyBtn').textContent='Copiado';setTimeout(()=>document.getElementById('copyBtn').textContent='Copiar',2000);};
+  const b=document.getElementById('copyBtn');
+  try{await navigator.clipboard.writeText(document.getElementById('cmdText').textContent);}
+  catch(e){log('sys','⚠️ Não foi possível copiar: '+e.message);return;}
+  b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',2000);};
+document.getElementById('editBtn').onclick=()=>{
+  const box=document.getElementById('cmdEditBox');
+  const open=box.style.display!=='block';
+  box.style.display=open?'block':'none';
+  if(open){const ed=document.getElementById('cmdEdit');
+    ed.value=document.getElementById('cmdText').textContent;ed.focus();}
+};
+document.getElementById('saveEditBtn').onclick=()=>{
+  const v=document.getElementById('cmdEdit').value.trim();
+  if(!v){log('sys','O comando não pode ficar vazio.');return;}
+  document.getElementById('cmdText').textContent=v;
+  document.getElementById('cmdState').textContent='editado por você — revise e aprove';
+  updateCmdMeta();closeEdit();
+  log('sys','Comando editado. Revise e aprove para executar.');
+};
+document.getElementById('cancelEditBtn').onclick=closeEdit;
 document.getElementById('approveBtn').onclick=async()=>{
+  closeEdit();
   await copyAndApprove(document.getElementById('cmdText').textContent);
   sendText('Está aprovado. Pode executar o comando.',true);};
-document.getElementById('rejectBtn').onclick=()=>sendText('Não estou de acordo. Quero ajustar o comando.',true);
-document.getElementById('muteBtn').onclick=e=>{muted=!muted;
-  e.target.textContent=muted?'Ativar voz':'Silenciar voz';if(muted)stopPlayback();};
+document.getElementById('rejectBtn').onclick=()=>{
+  closeEdit();
+  document.getElementById('cmdState').textContent='ajuste solicitado à assistente';
+  sendText('Não estou de acordo. Quero ajustar o comando.',true);};
+
+/* ── resultado ──────────────────────────────────────────────────────── */
+document.getElementById('copyResultBtn').onclick=async()=>{
+  const b=document.getElementById('copyResultBtn');
+  try{await navigator.clipboard.writeText(document.getElementById('resultText').textContent);}
+  catch(e){log('sys','⚠️ Não foi possível copiar: '+e.message);return;}
+  b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',2000);};
+// Só oferece o link para o motor quando a voz está atrás do proxy same-origin.
+if(ufvaiVoiceBase==='/voz')document.getElementById('openEngineBtn').hidden=false;
+
+/* ── controles do palco ─────────────────────────────────────────────── */
+function toggleMic(){
+  if(!connected){connect();return;}
+  if(!micReady){
+    // O microfone ainda não abriu (permissão negada ou nunca tentado):
+    // o clique é o gesto do usuário que permite pedir de novo.
+    startMic().then(()=>{stateEl.textContent='Ouvindo — fale sobre seu trabalho';
+      setConn('online','Ouvindo');})
+      .catch(e=>{stateEl.textContent='Microfone bloqueado: '+e.message;
+        setConn('paused','Sem microfone — escreva abaixo');
+        log('sys','⚠️ Microfone indisponível ('+e.message+'). Você pode escrever no campo abaixo.');});
+    return;
+  }
+  micActive=!micActive;setOrb(micActive);syncMicBtn();
+  stateEl.textContent=micActive?'Ouvindo…':'Microfone pausado';
+  // o círculo verde do cabeçalho só aparece com a conversa em curso
+  setConn(micActive?'online':'paused',micActive?'Ouvindo':'Microfone pausado');
+}
+function toggleMute(){
+  muted=!muted;
+  const b=document.getElementById('muteBtn');
+  b.setAttribute('aria-pressed',String(muted));
+  b.classList.toggle('off',muted);
+  document.getElementById('spkIcon').innerHTML=ufvaiIcon(muted?'speakerOff':'speaker');
+  if(muted)stopPlayback();
+}
+document.getElementById('micBtn').onclick=toggleMic;
+document.getElementById('muteBtn').onclick=toggleMute;
+document.getElementById('reconnectBtn').onclick=()=>connect();
 document.getElementById('restartBtn').onclick=()=>{
   if(ws)ws.close();logEl.innerHTML='';cmdBuffer='';cmdShown=false;awaitingConfirm=false;
   hideFileCard();ttsActive=false;playingChunks=0;ttsTailUntil=0;
   document.getElementById('cmdCard').style.display='none';
   document.getElementById('resultBox').style.display='none';
   document.getElementById('executeStatus').style.display='none';
+  document.getElementById('modelNote').style.display='none';
+  closeEdit();setStep(1);setLevel(0);
   setTimeout(connect,400);};
+document.getElementById('clearLogBtn').onclick=()=>{
+  logEl.innerHTML='';showEmpty();currentAssistant=null;};
 
+/* ── compositor de texto ────────────────────────────────────────────── */
+const textInput=document.getElementById('textInput');
+document.getElementById('composer').onsubmit=e=>{
+  e.preventDefault();
+  const t=textInput.value.trim();
+  if(!t)return;
+  if(!connected){log('sys','⚠️ Sem conexão com o servidor de voz — use "Reconectar".');return;}
+  sendText(t,false);textInput.value='';textInput.focus();};
+textInput.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();
+    document.getElementById('composer').requestSubmit();}
+});
+
+/* ── atalhos de teclado ─────────────────────────────────────────────── */
+document.addEventListener('keydown',e=>{
+  const tag=(e.target&&e.target.tagName)||'';
+  if(tag==='INPUT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(k==='m'){e.preventDefault();toggleMic();}
+  else if(k==='v'){e.preventDefault();toggleMute();}
+  else if(k==='escape'){closeEdit();hideFileCard();}
+});
+
+/* ── conexão WebSocket ──────────────────────────────────────────────── */
 async function connect(){
   if(connected)return;
   const proto=location.protocol==='https:'?'wss':'ws';
-  ws=new WebSocket(`${proto}://${location.host}${ufvaiVoiceBase}/ws/live`);
+  setConn('connecting','Conectando');
   stateEl.textContent='Conectando…';
-  ws.onopen=async()=>{connected=true;try{await startMic();
-    stateEl.textContent='Ouvindo — fale sobre seu trabalho';}
-    catch(e){stateEl.textContent='Microfone bloqueado: '+e.message;}};
+  ws=new WebSocket(`${proto}://${location.host}${ufvaiVoiceBase}/ws/live`);
+  ws.onopen=async()=>{connected=true;setConn('online','Conectado');
+    try{await startMic();
+      stateEl.textContent='Ouvindo — fale sobre seu trabalho';}
+    catch(e){stateEl.textContent='Microfone bloqueado: '+e.message;
+      setConn('paused','Sem microfone — escreva abaixo');
+      log('sys','⚠️ Microfone indisponível ('+e.message+'). Você pode escrever no campo abaixo.');}};
+  ws.onerror=()=>{setConn('offline','Erro de conexão');
+    log('sys','⚠️ Falha na conexão com o servidor de voz.');};
   ws.onmessage=ev=>{const m=JSON.parse(ev.data);
     if(m.type==='ready'){stateEl.textContent='Conectado. Pode falar.';}
     else if(m.type==='audio'){playPCM(m.data);}
@@ -251,19 +548,24 @@ async function connect(){
       if(m.role==='user'){log('user',m.text);currentAssistant=null;cmdBuffer='';
         if(awaitingConfirm)sendText(m.text,true);}
       else{if(!currentAssistant){currentAssistant=log('assistant',m.text);cmdBuffer=m.text;}
-        else{currentAssistant.textContent+=m.text;cmdBuffer+=m.text;}maybeShowCommand();}}
+        else{txtOf(currentAssistant).textContent+=m.text;cmdBuffer+=m.text;scrollLog();}
+        maybeShowCommand();}}
     else if(m.type==='interrupted'){stopPlayback();}
     else if(m.type==='turn_complete'){stateEl.textContent='Ouvindo — pode responder';currentAssistant=null;}
     else if(m.type==='tool'){log('sys',m.message||(m.status==='running'?'Processando…':'Concluído'));}
     else if(m.type==='execute_command'){
       copyAndApprove(m.command);document.getElementById('cmdText').textContent=m.command;
+      updateCmdMeta();
+      document.getElementById('cmdCard').style.display='block';
       if(m.model){const note=document.getElementById('modelNote');note.style.display='block';
         note.textContent='Modelo escolhido: '+(m.model.name||m.model.id);}}
     else if(m.type==='show_command'){
       cmdShown=true;awaitingConfirm=true;
       document.getElementById('cmdText').textContent=m.command;
       document.getElementById('cmdCard').style.display='block';
-      document.getElementById('cmdCard').scrollIntoView({behavior:'smooth'});
+      document.getElementById('cmdState').textContent='aguardando sua aprovação';
+      updateCmdMeta();setStep(2);
+      document.getElementById('cmdCard').scrollIntoView({behavior:'smooth',block:'nearest'});
       log('sys','Comando pronto — confirme por voz se deseja executar.');}
     else if(m.type==='request_file'){
       // Único lugar que ativa o painel: o bot pediu arquivo/texto.
@@ -272,7 +574,7 @@ async function connect(){
       document.getElementById('pasteBox').style.display='none';
       document.getElementById('fileInput').value='';
       document.getElementById('fileCard').style.display='block';
-      document.getElementById('fileCard').scrollIntoView({behavior:'smooth'});
+      document.getElementById('fileCard').scrollIntoView({behavior:'smooth',block:'nearest'});
       log('sys','A assistente pediu um arquivo ou texto — use os botões acima.');
     }
     else if(m.type==='attachment_received'){
@@ -287,20 +589,25 @@ async function connect(){
     else if(m.type==='motor_update'){log('sys','🔄 '+m.message);}
     else if(m.type==='final_status'){
       const st=document.getElementById('executeStatus');st.style.display='block';
+      st.className='note ok';
       st.textContent='✅ '+m.message;
-      log('sys',m.message);
-      st.scrollIntoView({behavior:'smooth'});}
+      log('sys',m.message);setStep(4);
+      st.scrollIntoView({behavior:'smooth',block:'nearest'});}
     else if(m.type==='command_result'){
       const b=document.getElementById('resultBox');b.style.display='block';
       document.getElementById('resultText').textContent=m.result;
       // Não sobrescreve o aviso de "já em execução — confira no Drive".
-      b.scrollIntoView({behavior:'smooth'});}
-    else if(m.type==='error'){log('sys','⚠️ '+m.message);stateEl.textContent=m.message;}};
-  ws.onclose=()=>{connected=false;micActive=false;setOrb(false);
-    stateEl.textContent='Sessão encerrada.';if(micStream)micStream.getTracks().forEach(t=>t.stop());};
+      setStep(4);
+      b.scrollIntoView({behavior:'smooth',block:'nearest'});}
+    else if(m.type==='error'){log('sys','⚠️ '+m.message);stateEl.textContent=m.message;
+      setConn('offline','Erro');}};
+  ws.onclose=()=>{connected=false;micActive=false;micReady=false;setOrb(false);syncMicBtn();
+    setConn('offline','Desconectado');
+    stateEl.textContent='Sessão encerrada.';
+    if(micStream)micStream.getTracks().forEach(t=>t.stop());};
 }
-orb.onclick=()=>{if(!connected){connect();return;}micActive=!micActive;setOrb(micActive);
-  stateEl.textContent=micActive?'Ouvindo…':'Microfone pausado';};
+orb.addEventListener('click',toggleMic);
+syncMicBtn();
 connect();
 </script>
 </body>
