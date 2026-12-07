@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import uuid
+import asyncio
 import threading
 import logging
 from pathlib import Path
@@ -24,7 +25,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from engine import VoiceEngine
 from bridge import UFVAIBridge
-from live import LiveSession, DEFAULT_MODEL
+from live import (
+    LiveSession,
+    DEFAULT_MODEL,
+    motor_language,
+    normalize_live_options,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("lfm3-voz")
@@ -370,7 +376,29 @@ async def live_ws(ws: WebSocket):
         })
         await ws.close()
         return
-    session = LiveSession(ws, api_key=api_key)
+    # Canais de ajustes, em ordem de confiabilidade:
+    #  1) primeira mensagem JSON enviada pelo navegador (o proxy externo do
+    #     Colab pode remover a query string do upgrade WebSocket);
+    #  2) query string da URL (compatibilidade com versões anteriores).
+    raw = dict(ws.query_params)
+    by_message = False
+    try:
+        first = await asyncio.wait_for(ws.receive_json(), timeout=1.5)
+    except Exception:  # noqa: BLE001 — cliente antigo não envia nada
+        first = None
+    if isinstance(first, dict) and first.get("type") == "settings":
+        payload = first.get("settings") or first
+        for key in ("model", "voice", "tone", "accent", "grill", "lang", "thinking"):
+            if key in payload:
+                raw[key] = payload[key]
+        by_message = True
+    options = normalize_live_options(raw)
+    # Diagnóstico sem segredos: nunca registra a chave de API.
+    logger.info(
+        "Opções recebidas (query=%s, via mensagem=%s): %s",
+        dict(ws.query_params), by_message, raw,
+    )
+    session = LiveSession(ws, api_key=api_key, options=options)
     await session.run()
 
 
@@ -389,6 +417,7 @@ def status():
         "device": engine.device,
         "ufvai_available": bridge.available(),
         "live_model": DEFAULT_MODEL,
+        "motor_lang": motor_language(),
         "live_key_configured": bool(
             os.environ.get("GEMINI_API_KEY")
             or os.environ.get("GOOGLE_API_KEY")

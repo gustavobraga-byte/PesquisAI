@@ -188,9 +188,116 @@
   </div>
 </main>
 
+<!-- ══ AJUSTES DA CONVERSA (v0.7.13, sem bump) ══════════════════════════
+     Painel aberto pelo ícone no header. As escolhas ficam no localStorage
+     deste navegador e só valem para a próxima conexão com o Gemini Live. -->
+<div id="settingsOverlay" class="settings-overlay" hidden>
+  <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <div>
+        <h2 id="settingsTitle">Ajustes da conversa</h2>
+        <p>Voz, escrutínio, modelo, idioma e raciocínio.</p>
+      </div>
+      <button class="tb-icon" id="settingsClose" type="button"
+              title="Fechar (Esc)" aria-label="Fechar ajustes">✕</button>
+    </div>
+    <div class="settings-body">
+      <section class="settings-section">
+        <h3>1. Voz e tom</h3>
+        <label for="setVoiceGender">Gênero da voz
+          <select id="setVoiceGender">
+            <option value="todas">Todas (femininas e masculinas)</option>
+            <option value="feminina">Feminina</option>
+            <option value="masculina">Masculina</option>
+          </select>
+        </label>
+        <label for="setVoice">Voz
+          <select id="setVoice"></select>
+        </label>
+        <label for="setVoiceCustom" id="voiceCustomWrap" hidden>ID da voz personalizada
+          <input id="setVoiceCustom" type="text" maxlength="80" autocomplete="off"
+                 placeholder="Ex.: voice_... ou voicekey_... (do AI Studio)">
+        </label>
+        <p class="help">As 30 vozes pré-definidas estão separadas por gênero conforme a
+          documentação oficial do Google. "Personalizada" aceita IDs adicionais do
+          AI Studio (biblioteca estendida do Gemini 4 Live).</p>
+        <label for="setTone">Tom
+          <select id="setTone">
+            <option value="natural">Natural e cordial (atual)</option>
+            <option value="formal">Formal e acadêmico</option>
+            <option value="acolhedor">Acolhedor e encorajador</option>
+            <option value="direto">Direto e objetivo</option>
+          </select>
+        </label>
+        <label for="setAccent">Sotaque (quando o idioma for português)
+          <select id="setAccent">
+            <option value="neutro">Neutro / padrão (atual)</option>
+            <option value="carioca">Carioca</option>
+            <option value="mineiro">Mineiro</option>
+            <option value="gaúcho">Gaúcho</option>
+            <option value="nordestino">Nordestino</option>
+            <option value="paulista">Paulista</option>
+          </select>
+        </label>
+        <p class="help">Sotaque é uma instrução de estilo enviada ao modelo — a Live API
+          não tem um campo específico para sotaques regionais brasileiros. A fidelidade
+          pode variar; a clareza tem prioridade.</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>2. Nível do grill-me</h3>
+        <label for="setGrill">Escrutínio da entrevista
+          <select id="setGrill">
+            <option value="alto">Mais alto — mais perguntas e detalhes</option>
+            <option value="standard">Standard — nível atual</option>
+            <option value="baixo">Mais baixo — menos perguntas, mais rápido</option>
+          </select>
+        </label>
+        <p class="help" id="grillHelp">Define quantas rodadas de pergunta e quanto detalhe
+          a assistente exige antes de montar o comando.</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>3. Modelo da conversa</h3>
+        <label for="setModel">Modelo Gemini Live
+          <select id="setModel"></select>
+        </label>
+        <p class="help">Este modelo é usado apenas na conversa por voz. O modelo que
+          EXECUTA o comando continua sendo escolhido por você durante a entrevista.</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>4. Idioma</h3>
+        <label for="setLanguage">Idioma da conversa
+          <select id="setLanguage">
+            <option value="motor">Seguir o idioma do motor (atual)</option>
+            <option value="pt_BR">Português (Brasil)</option>
+            <option value="en_US">English (US)</option>
+            <option value="es_ES">Español (España)</option>
+            <option value="fr_FR">Français (France)</option>
+          </select>
+        </label>
+        <p class="help" id="langHelp">Idioma do motor: detectando…</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>5. Nível de raciocínio</h3>
+        <label for="setThinking">Raciocínio
+          <select id="setThinking"></select>
+        </label>
+        <p class="help" id="thinkingHelp">As opções dependem do modelo escolhido.</p>
+      </section>
+    </div>
+    <div class="settings-foot">
+      <button class="btn secondary" id="settingsCancel" type="button">Cancelar</button>
+      <button class="btn confirm" id="settingsApply" type="button">Aplicar e reconectar</button>
+    </div>
+  </div>
+</div>
+
 <script src="common.js"></script>
 <script>
-document.getElementById('header').innerHTML = ufvaiHeader('Conversa');
+document.getElementById('header').innerHTML = ufvaiHeader('Conversa', {settings:true});
 document.getElementById('micIcon').innerHTML      = ufvaiIcon('mic');
 document.getElementById('spkIcon').innerHTML      = ufvaiIcon('speaker');
 document.getElementById('restartBtn').innerHTML   = ufvaiIcon('restart');
@@ -198,6 +305,182 @@ document.getElementById('reconnectBtn').innerHTML = ufvaiIcon('restart');
 document.getElementById('sendIcon').innerHTML     = ufvaiIcon('send');
 document.getElementById('trashIcon').innerHTML    = ufvaiIcon('trash');
 {const ic=document.querySelector('#log .empty-ic');if(ic)ic.innerHTML=ufvaiIcon('wavesLogo');}
+
+/* ── ajustes da conversa (v0.7.13, sem bump) ───────────────────────────
+   As opções são enviadas ao backend na URL do WebSocket; mudanças só
+   entram em vigor na próxima conexão (botão "Aplicar e reconectar"). */
+const VS_KEY='ufvai_voice_settings_v1';
+const VS_DEFAULT={voice:'Kore',voiceCustom:'',voiceGender:'todas',tone:'natural',accent:'neutro',
+  grill:'standard',model:'gemini-3.8-live',language:'motor',thinking:'auto'};
+/* Gênero conforme a tabela oficial de vozes do Gemini Live/Google TTS
+   (14 femininas, 16 masculinas). `voiceGender` é só filtro da interface —
+   o que vai à API é sempre o `voice_name`. */
+const VS_VOICES=[
+  ['Achernar','Soft','feminina'],['Aoede','Breezy','feminina'],
+  ['Autonoe','Bright','feminina'],['Callirrhoe','Easy-going','feminina'],
+  ['Despina','Smooth','feminina'],['Erinome','Clear','feminina'],
+  ['Gacrux','Mature','feminina'],['Kore','Firm','feminina'],
+  ['Laomedeia','Upbeat','feminina'],['Leda','Youthful','feminina'],
+  ['Pulcherrima','Forward','feminina'],['Sulafat','Warm','feminina'],
+  ['Vindemiatrix','Gentle','feminina'],['Zephyr','Bright','feminina'],
+  ['Achird','Friendly','masculina'],['Algenib','Gravelly','masculina'],
+  ['Algieba','Smooth','masculina'],['Alnilam','Firm','masculina'],
+  ['Charon','Informative','masculina'],['Enceladus','Breathy','masculina'],
+  ['Fenrir','Excitable','masculina'],['Iapetus','Clear','masculina'],
+  ['Orus','Firm','masculina'],['Puck','Upbeat','masculina'],
+  ['Rasalgethi','Informative','masculina'],['Sadachbia','Lively','masculina'],
+  ['Sadaltager','Knowledgeable','masculina'],['Schedar','Even','masculina'],
+  ['Umbriel','Easy-going','masculina'],['Zubenelgenubi','Casual','masculina']
+];
+const VS_MODELS={
+  'gemini-4-live':{label:'Gemini 4 Live (preview — 2.000+ vozes)',
+    thinking:['auto','MINIMAL','LOW','MEDIUM','HIGH']},
+  'gemini-3.8-live':{label:'Gemini 3.8 Live (padrão atual)',thinking:['auto']},
+  'gemini-3.8-live-extended-thinking':{label:'Gemini 3.8 Live — Extended Thinking',
+    thinking:['auto','low','medium','high']},
+  'gemini-3.1-flash-live-preview':{label:'Gemini 3.1 Flash Live (preview)',
+    thinking:['auto','minimal','low','medium','high']},
+  'gemini-live-2.5-flash-native-audio':{label:'Gemini 2.5 Flash Live — native audio',
+    thinking:['auto']}
+};
+const VS_THINK_LABEL={auto:'Automático (padrão do modelo)',MINIMAL:'Mínimo (mais rápido)',
+  minimal:'Mínimo (mais rápido)',LOW:'Baixo',low:'Baixo',MEDIUM:'Médio',medium:'Médio',
+  HIGH:'Alto',high:'Alto'};
+const VS_MOTOR_LABEL={pt_BR:'Português (Brasil)',en_US:'English (US)',
+  es_ES:'Español (España)',fr_FR:'Français (France)'};
+const VS_GRILL_HELP={
+  alto:'Até 10 rodadas: cobre também premissas, riscos e critérios de validação; pede um detalhe concreto para cada resposta vaga.',
+  standard:'Até 6 rodadas: tema, entrega, dados disponíveis, recorte e normas — é o comportamento atual.',
+  baixo:'Até 3 rodadas: só tema/objetivo e tipo de entrega; ambiguidades pequenas viram premissa registrada no comando.'
+};
+let settings=Object.assign({},VS_DEFAULT),draft=null,motorLang='pt_BR';
+try{const raw=localStorage.getItem(VS_KEY);
+  if(raw)settings=Object.assign({},VS_DEFAULT,JSON.parse(raw)||{});}catch(e){}
+/* O iframe do proxy *.prod.colab.dev pode bloquear localStorage (cookies de
+   terceiros). O hash da URL é local, não vai ao servidor e sobrevive ao
+   recarregamento — é a persistência de fallback. */
+function readHashSettings(){
+  try{
+    const h=(location.hash||'').replace(/^#/,'');
+    if(!h)return null;
+    const p=new URLSearchParams(h);
+    if(!p.get('model'))return null;
+    return {voice:p.get('voice')||'Kore',voiceCustom:p.get('voiceCustom')||'',
+      voiceGender:p.get('voiceGender')||'todas',
+      tone:p.get('tone')||'natural',accent:p.get('accent')||'neutro',
+      grill:p.get('grill')||'standard',model:p.get('model')||'gemini-3.8-live',
+      language:p.get('language')||'motor',thinking:p.get('thinking')||'auto'};
+  }catch(e){return null;}}
+const fromHash=readHashSettings();
+if(fromHash)settings=Object.assign({},VS_DEFAULT,fromHash);
+function persistSettings(){
+  try{localStorage.setItem(VS_KEY,JSON.stringify(settings));}catch(e){}
+  try{
+    const q=new URLSearchParams();
+    ['voice','voiceCustom','voiceGender','tone','accent','grill','model','language','thinking']
+      .forEach(k=>q.set(k,String(settings[k]||'')));
+    const url=location.pathname+'#'+q.toString();
+    if(window.history&&history.replaceState)history.replaceState(null,'',url);
+    else location.hash=q.toString();
+  }catch(e){}}
+function describeSettings(s){
+  const vl=VS_VOICES.find(v=>v[0]===s.voice);
+  return s.model+' · voz '+(vl?s.voice+' ('+vl[1]+', '+vl[2]+')':s.voice)+
+    ' · grill-me '+s.grill+' · idioma '+s.language+' · raciocínio '+s.thinking;}
+function effectiveLangCode(){
+  if(settings.language!=='motor')return settings.language;
+  return VS_MOTOR_LABEL[motorLang]?motorLang:'pt_BR';}
+function settingsQuery(){
+  const q=new URLSearchParams();
+  const voice=settings.voice==='__custom__'?String(settings.voiceCustom||'').trim():settings.voice;
+  q.set('voice',voice);q.set('tone',settings.tone);q.set('accent',settings.accent);
+  q.set('grill',settings.grill);q.set('model',settings.model);
+  q.set('lang',effectiveLangCode());q.set('thinking',settings.thinking);
+  return q.toString();}
+function thinkingAllowed(model){return (VS_MODELS[model]||VS_MODELS['gemini-3.8-live']).thinking;}
+function populateVoices(gender){
+  const g=gender||'todas';
+  let html='<option value="__custom__">Personalizada (ID exato)…</option>';
+  const groups=g==='feminina'?['feminina']:(g==='masculina'?['masculina']:['feminina','masculina']);
+  groups.forEach(gg=>{
+    const label=(gg==='feminina'?'Femininas':'Masculinas');
+    html+='<optgroup label="'+label+'">'+
+      VS_VOICES.filter(v=>v[2]===gg)
+        .map(v=>`<option value="${v[0]}">${v[0]} — ${v[1]}</option>`).join('')+
+      '</optgroup>';});
+  document.getElementById('setVoice').innerHTML=html;}
+function buildSettingsUI(){
+  populateVoices(settings.voiceGender);
+  document.getElementById('setModel').innerHTML=Object.keys(VS_MODELS)
+    .map(k=>`<option value="${k}">${VS_MODELS[k].label}</option>`).join('');}
+function syncSettingsUI(){
+  if(!draft)return;
+  document.getElementById('setVoiceGender').value=draft.voiceGender||'todas';
+  populateVoices(draft.voiceGender);
+  document.getElementById('setVoice').value=draft.voice;
+  document.getElementById('setVoiceCustom').value=draft.voiceCustom||'';
+  document.getElementById('voiceCustomWrap').hidden=draft.voice!=='__custom__';
+  document.getElementById('setTone').value=draft.tone;
+  document.getElementById('setAccent').value=draft.accent;
+  document.getElementById('setGrill').value=draft.grill;
+  document.getElementById('setModel').value=draft.model;
+  document.getElementById('setLanguage').value=draft.language;
+  const allowed=thinkingAllowed(draft.model);
+  if(allowed.indexOf(draft.thinking)<0)draft.thinking='auto';
+  document.getElementById('setThinking').innerHTML=allowed
+    .map(v=>`<option value="${v}">${VS_THINK_LABEL[v]||v}</option>`).join('');
+  document.getElementById('setThinking').value=draft.thinking;
+  document.getElementById('grillHelp').textContent=VS_GRILL_HELP[draft.grill]||VS_GRILL_HELP.standard;
+  document.getElementById('langHelp').textContent='Idioma do motor: '+
+    (VS_MOTOR_LABEL[motorLang]||motorLang)+' ('+motorLang+' → '+
+    (VS_MOTOR_LABEL[motorLang]?motorLang.replace('_','-'):'pt-BR')+').';
+  document.getElementById('thinkingHelp').textContent=allowed.length===1
+    ?'Este modelo não aceita nível de raciocínio configurável — o raciocínio é interno do modelo.'
+    :'Níveis mais altos aumentam o raciocínio de fundo e podem aumentar a latência.';}
+function toggleSettings(force){
+  const box=document.getElementById('settingsOverlay');
+  const open=(typeof force==='boolean')?force:box.hidden;
+  box.hidden=!open;
+  const btn=document.getElementById('voice-settings-btn');
+  if(btn)btn.setAttribute('aria-expanded',String(open));
+  if(open){draft=Object.assign({},settings);syncSettingsUI();}
+  return open;}
+window.ufvaiToggleVoiceSettings=toggleSettings;
+buildSettingsUI();
+document.getElementById('settingsClose').onclick=()=>toggleSettings(false);
+document.getElementById('settingsCancel').onclick=()=>toggleSettings(false);
+document.getElementById('settingsOverlay').addEventListener('click',e=>{
+  if(e.target.id==='settingsOverlay')toggleSettings(false);});
+['setVoiceGender','setVoice','setVoiceCustom','setTone','setAccent','setGrill','setModel','setLanguage','setThinking']
+  .forEach(id=>{const el=document.getElementById(id);
+    el.addEventListener('change',()=>{
+      const key={setVoiceGender:'voiceGender',setVoice:'voice',setVoiceCustom:'voiceCustom',
+        setTone:'tone',setAccent:'accent',setGrill:'grill',setModel:'model',
+        setLanguage:'language',setThinking:'thinking'}[id];
+      draft[key]=el.value;
+      if(id==='setVoiceGender'&&draft.voice!=='__custom__'){
+        const ok=VS_VOICES.some(v=>v[0]===draft.voice&&
+          (draft.voiceGender==='todas'||v[2]===draft.voiceGender));
+        if(!ok)draft.voice=draft.voiceGender==='masculina'?'Orus':'Kore';
+      }
+      syncSettingsUI();});});
+document.getElementById('settingsApply').onclick=()=>{
+  if(draft.voice==='__custom__'&&!String(draft.voiceCustom||'').trim()){
+    log('sys','⚠️ Informe o ID da voz personalizada ou escolha uma voz pré-definida.');return;}
+  settings=Object.assign({},draft);
+  persistSettings();
+  toggleSettings(false);
+  log('sys','Ajustes aplicados localmente: '+describeSettings(settings)+
+    '. Reconectando para valer no Gemini…');
+  restartConnection();};
+fetch(ufvaiVoiceBase+'/api/status').then(r=>r.ok?r.json():null).then(s=>{
+  if(!s)return;
+  if(s.motor_lang&&VS_MOTOR_LABEL[s.motor_lang])motorLang=s.motor_lang;
+  let hadStored=!!readHashSettings();
+  try{hadStored=hadStored||!!localStorage.getItem(VS_KEY);}catch(e){}
+  if(!hadStored&&s.live_model&&VS_MODELS[s.live_model])settings.model=s.live_model;
+  if(!document.getElementById('settingsOverlay').hidden)syncSettingsUI();
+}).catch(()=>{});
 
 const root=document.documentElement;
 const orb=document.getElementById('orb'), stateEl=document.getElementById('state'),
@@ -490,16 +773,25 @@ function toggleMute(){
 }
 document.getElementById('micBtn').onclick=toggleMic;
 document.getElementById('muteBtn').onclick=toggleMute;
-document.getElementById('reconnectBtn').onclick=()=>connect();
-document.getElementById('restartBtn').onclick=()=>{
-  if(ws)ws.close();logEl.innerHTML='';cmdBuffer='';cmdShown=false;awaitingConfirm=false;
+document.getElementById('reconnectBtn').onclick=()=>restartConnection();
+/* Reinício à prova de corrida: o onclose do WebSocket pode demorar mais que
+   o timeout antigo de 400 ms; se `connected` ainda estiver true, connect()
+   retornava e as novas opções nunca chegavam ao Gemini. */
+function restartConnection(){
+  const old=ws;
+  if(old){
+    try{old.onmessage=null;old.onclose=null;old.onerror=null;old.close();}catch(e){}
+  }
+  connected=false;micActive=false;micReady=false;setOrb(false);syncMicBtn();
+  logEl.innerHTML='';cmdBuffer='';cmdShown=false;awaitingConfirm=false;
   hideFileCard();ttsActive=false;playingChunks=0;ttsTailUntil=0;
-  document.getElementById('cmdCard').style.display='none';
-  document.getElementById('resultBox').style.display='none';
-  document.getElementById('executeStatus').style.display='none';
-  document.getElementById('modelNote').style.display='none';
+  ['cmdCard','resultBox','executeStatus','modelNote']
+    .forEach(id=>{document.getElementById(id).style.display='none';});
   closeEdit();setStep(1);setLevel(0);
-  setTimeout(connect,400);};
+  setConn('connecting','Conectando');
+  stateEl.textContent='Conectando com os ajustes atuais…';
+  setTimeout(()=>{connected=false;connect();},250);}
+document.getElementById('restartBtn').onclick=restartConnection;
 document.getElementById('clearLogBtn').onclick=()=>{
   logEl.innerHTML='';showEmpty();currentAssistant=null;};
 
@@ -518,6 +810,8 @@ textInput.addEventListener('keydown',e=>{
 
 /* ── atalhos de teclado ─────────────────────────────────────────────── */
 document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!document.getElementById('settingsOverlay').hidden){
+    e.preventDefault();toggleSettings(false);return;}
   const tag=(e.target&&e.target.tagName)||'';
   if(tag==='INPUT'||tag==='TEXTAREA'||e.ctrlKey||e.metaKey||e.altKey)return;
   const k=e.key.toLowerCase();
@@ -532,8 +826,17 @@ async function connect(){
   const proto=location.protocol==='https:'?'wss':'ws';
   setConn('connecting','Conectando');
   stateEl.textContent='Conectando…';
-  ws=new WebSocket(`${proto}://${location.host}${ufvaiVoiceBase}/ws/live`);
-  ws.onopen=async()=>{connected=true;setConn('online','Conectado');
+  const qs=settingsQuery();
+  ws=new WebSocket(`${proto}://${location.host}${ufvaiVoiceBase}/ws/live${qs?'?'+qs:''}`);
+  ws.onopen=async()=>{
+    // Envia as opções como PRIMEIRA mensagem: o proxy externo do Colab pode
+    // remover a query string do upgrade WebSocket. O backend aguarda este
+    // JSON antes de abrir a sessão Gemini (com fallback para a query antiga).
+    try{ws.send(JSON.stringify(Object.assign({type:'settings'},{
+      model:settings.model,voice:settings.voice==='__custom__'?settings.voiceCustom:settings.voice,
+      tone:settings.tone,accent:settings.accent,grill:settings.grill,
+      lang:effectiveLangCode(),thinking:settings.thinking})));}catch(e){}
+    connected=true;setConn('online','Conectado');
     try{await startMic();
       stateEl.textContent='Ouvindo — fale sobre seu trabalho';}
     catch(e){stateEl.textContent='Microfone bloqueado: '+e.message;
@@ -542,7 +845,10 @@ async function connect(){
   ws.onerror=()=>{setConn('offline','Erro de conexão');
     log('sys','⚠️ Falha na conexão com o servidor de voz.');};
   ws.onmessage=ev=>{const m=JSON.parse(ev.data);
-    if(m.type==='ready'){stateEl.textContent='Conectado. Pode falar.';}
+    if(m.type==='ready'){stateEl.textContent='Conectado. Pode falar.';
+      if(m.settings){const s=m.settings;
+        log('sys','Ajustes ativos: '+s.model+' · voz '+s.voice+' · grill-me '+s.grill+
+          ' · idioma '+(s.lang||'—')+' · raciocínio '+s.thinking);}}
     else if(m.type==='audio'){playPCM(m.data);}
     else if(m.type==='transcript'){
       if(m.role==='user'){log('user',m.text);currentAssistant=null;cmdBuffer='';

@@ -93,6 +93,14 @@
       <path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="M17 20l4-4-4-4"/><path d="M21 16H7"/></svg>`,
     // Ícone de tema IDÊNTICO ao do wrapper do UFVAI (sempre um sol; no tema
     // claro o círculo é preenchido e o botão fica âmbar — ver ufvai.css).
+    // Ajustes da conversa — mesmo gesto de "sliders" usado em painéis de
+    // configuração. Os círculos usam style inline porque a regra CSS global
+    // `.tb-icon svg { fill:none }` sobrescreve atributos de apresentação.
+    settings: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 7h16M4 12h16M4 17h16"/>
+      <circle cx="9" cy="7" r="2.3" style="fill:var(--panel);stroke:currentColor"/>
+      <circle cx="15" cy="12" r="2.3" style="fill:var(--panel);stroke:currentColor"/>
+      <circle cx="8" cy="17" r="2.3" style="fill:var(--panel);stroke:currentColor"/></svg>`,
     themeSun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>`,
     sun: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
       <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
@@ -159,8 +167,17 @@
   };
 
   // ── Header: padrão do wrapper do UFVAI ─────────────────────────────
-  window.ufvaiHeader = function (section) {
+  window.ufvaiHeader = function (section, opts) {
     const label = section || 'Voz';
+    const o = opts || {};
+    // O botão de ajustes só existe na conversa ao vivo (segundo parâmetro);
+    // start.html, local.html e key.html seguem com o header original.
+    const settingsBtn = o.settings
+      ? `<button class="tb-icon" id="voice-settings-btn" type="button"
+                aria-haspopup="dialog" aria-expanded="false"
+                onclick="window.ufvaiToggleVoiceSettings&&window.ufvaiToggleVoiceSettings()"
+                title="Ajustes da conversa" aria-label="Ajustes da conversa">${ICONS.settings}</button>`
+      : '';
     return `<div id="topbar">
       <div class="logo">
         <span class="logo-waves">${ICONS.wavesLogo}</span>
@@ -171,6 +188,7 @@
         <span class="status-dot"></span><span id="ufvaiStatusText">${label}</span>
       </div>
       <div class="tb-icons">
+        ${settingsBtn}
         <button class="tb-icon" id="theme-toggle" type="button" data-theme="${currentTheme()}"
                 onclick="ufvaiToggleTheme()" title="Alternar tema" aria-label="Alternar tema">${ICONS.themeSun}</button>
       </div>

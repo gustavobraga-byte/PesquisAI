@@ -33,6 +33,164 @@ logger = logging.getLogger("lfm3-voz.live")
 
 DEFAULT_MODEL = os.environ.get("UFVAI_LIVE_MODEL", "gemini-3.8-live")
 
+# ── Opções do painel de ajustes (v0.7.13, sem bump) ───────────────────
+# Modelos confirmados na documentação oficial da Gemini Live API (dez/2026).
+# `thinking` = níveis aceitos por `thinkingLevel`; `language_code` = se o modelo
+# aceita `speechConfig.languageCode` para condicionar idioma/sotaque.
+LIVE_MODELS = {
+    "gemini-4-live": {
+        "label": "Gemini 4 Live (preview)",
+        "thinking": frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"}),
+        "language_code": True,
+    },
+    "gemini-3.8-live": {
+        "label": "Gemini 3.8 Live",
+        "thinking": frozenset(),
+        "language_code": True,
+    },
+    "gemini-3.8-live-extended-thinking": {
+        "label": "Gemini 3.8 Live Extended Thinking",
+        "thinking": frozenset({"low", "medium", "high"}),
+        "language_code": True,
+    },
+    "gemini-3.1-flash-live-preview": {
+        "label": "Gemini 3.1 Flash Live Preview",
+        "thinking": frozenset({"minimal", "low", "medium", "high"}),
+        "language_code": False,
+    },
+    "gemini-live-2.5-flash-native-audio": {
+        "label": "Gemini 2.5 Flash Live Native Audio",
+        "thinking": frozenset(),  # usa thinkingBudget, não thinkingLevel
+        "language_code": False,
+    },
+}
+
+# Vozes pré-definidas documentadas para a Live API (30 vozes). O Gemini 4 Live
+# também aceita IDs de vozes adicionais listadas no AI Studio; esses IDs são
+# validados apenas por formato antes de irem para a API.
+LIVE_VOICES = frozenset({
+    "Zephyr", "Kore", "Orus", "Autonoe", "Umbriel", "Erinome", "Laomedeia",
+    "Schedar", "Achird", "Sadachbia", "Puck", "Fenrir", "Aoede", "Enceladus",
+    "Algieba", "Algenib", "Achernar", "Gacrux", "Zubenelgenubi", "Sadaltager",
+    "Charon", "Leda", "Callirrhoe", "Iapetus", "Despina", "Rasalgethi",
+    "Alnilam", "Pulcherrima", "Vindemiatrix", "Sulafat",
+})
+
+# Idiomas do motor UFVAI (código interno → BCP-47, rótulo em pt-BR).
+MOTOR_LANGUAGES = {
+    "pt_BR": ("pt-BR", "português brasileiro"),
+    "en_US": ("en-US", "inglês"),
+    "es_ES": ("es-ES", "espanhol"),
+    "fr_FR": ("fr-FR", "francês"),
+}
+
+TONE_PRESETS = {
+    "natural": ("cordial e natural", "tom cordial e natural, com frases curtas"),
+    "formal": ("formal e acadêmico", "tom formal e acadêmico, preciso e sem coloquialismos"),
+    "acolhedor": ("acolhedor", "tom acolhedor e encorajador, sem excesso de entusiasmo"),
+    "direto": ("direto e objetivo", "tom direto e objetivo, com respostas ainda mais curtas"),
+}
+
+ACCENT_PRESETS = {
+    "neutro": "",
+    "carioca": "sotaque carioca",
+    "mineiro": "sotaque mineiro",
+    "gaúcho": "sotaque gaúcho",
+    "nordestino": "sotaque nordestino",
+    "paulista": "sotaque paulista",
+}
+
+GRILL_PRESETS = {
+    "alto": (
+        "3. Cubra SETE eixos em no máximo 10 rodadas: (a) tema e objetivo; "
+        "(b) tipo de entrega; (c) dados e arquivos disponíveis; (d) recorte "
+        "(período, local, população); (e) formato e normas (ABNT, APA, "
+        "Vancouver); (f) premissas e critérios de validação; (g) riscos e "
+        "limitações. \n"
+        "4. Se a resposta for vaga, peça UM detalhe concreto e confirme antes "
+        "de avançar. Mesmo quando já houver informação suficiente, faça uma "
+        "pergunta final de verificação antes de montar o comando."
+    ),
+    "standard": (
+        "3. Esclareça estes eixos, em no máximo 6 rodadas: (a) tema e objetivo "
+        "do trabalho; (b) tipo de entrega desejada (artigo, revisão, TCC, "
+        "planilha, slides, análise de dados etc.); (c) dados ou arquivos que a "
+        "pessoa já tem; (d) recorte (período, local, população); (e) formato e "
+        "normas exigidos (ABNT, APA, Vancouver).\n"
+        "4. Se a resposta for vaga, peça UM detalhe concreto. Se já estiver "
+        "clara, avance para o próximo eixo sem repetir."
+    ),
+    "baixo": (
+        "3. Cubra apenas DOIS eixos, em no máximo 3 rodadas: (a) tema e "
+        "objetivo; (b) tipo de entrega desejada. Não insista nos demais eixos.\n"
+        "4. Aceite respostas razoavelmente completas sem pedir detalhes extras; "
+        "se houver ambiguidade pequena, registre-a como premissa explícita no "
+        "COMANDO final em vez de perguntar."
+    ),
+}
+
+
+def motor_language() -> str:
+    """Idioma atual do motor UFVAI, com Drive como fonte primária.
+
+    Ordem: ``config/prefs.json`` no Drive → mesma pasta no modo offline →
+    ``~/.config/pesquisai_lang`` → ``PESQUISAI_LANG`` → ``pt_BR``.
+    """
+    drive_prefs = "/content/drive/My Drive/PesquisAI/config/prefs.json"
+    local_prefs = os.path.join(
+        os.path.expanduser("~"), "PesquisAI", "config", "prefs.json"
+    )
+    if os.path.isdir("/content/drive"):
+        paths = (drive_prefs, os.path.expanduser("~/.config/pesquisai_lang"))
+    else:
+        paths = (local_prefs, os.path.expanduser("~/.config/pesquisai_lang"))
+    for path in paths:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                raw = fh.read().strip()
+            if not raw:
+                continue
+            if path.endswith(".json"):
+                code = str(json.loads(raw).get("lang") or "").strip()
+            else:
+                code = raw.splitlines()[0].strip()
+            if code in MOTOR_LANGUAGES:
+                return code
+        except Exception:  # noqa: BLE001 — preferência nunca derruba a voz
+            continue
+    env_lang = str(os.environ.get("PESQUISAI_LANG") or "").strip()
+    return env_lang if env_lang in MOTOR_LANGUAGES else "pt_BR"
+
+
+def normalize_live_options(params) -> dict:
+    """Valida as opções recebidas na URL do WebSocket contra listas fixas."""
+    get = params.get if hasattr(params, "get") else (lambda _k, _d="": _d)
+
+    def pick(key, allowed, default):
+        value = str(get(key) or "").strip()
+        return value if value in allowed else default
+
+    default_model = DEFAULT_MODEL if DEFAULT_MODEL in LIVE_MODELS else "gemini-3.8-live"
+    model = pick("model", LIVE_MODELS.keys(), default_model)
+    default_voice = os.environ.get("UFVAI_LIVE_VOICE", "Kore")
+    voice = str(get("voice") or "").strip() or default_voice
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", voice):
+        voice = default_voice if re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", default_voice) else "Kore"
+    lang_raw = pick("lang", set(MOTOR_LANGUAGES) | {"motor"}, "motor")
+    lang = motor_language() if lang_raw == "motor" else lang_raw
+    thinking = pick("thinking", LIVE_MODELS[model]["thinking"] | {"auto"}, "auto")
+    return {
+        "model": model,
+        "voice": voice,
+        "tone": pick("tone", TONE_PRESETS.keys(), "natural"),
+        "accent": pick("accent", ACCENT_PRESETS.keys(), "neutro"),
+        "grill": pick("grill", GRILL_PRESETS.keys(), "standard"),
+        "language": lang,
+        "bcp47": MOTOR_LANGUAGES.get(lang, ("pt-BR", "português brasileiro"))[0],
+        "thinking": thinking,
+    }
+
+
 # ── Protocolo grill-me ───────────────────────────────────────────────
 SYSTEM_INSTRUCTION = (
     "Você é o assistente de voz do UFVAI, agente de pesquisa científica da "
@@ -118,6 +276,63 @@ SYSTEM_INSTRUCTION = (
     "o que já está em execução; depois de enfileirar, diga em VOZ que o ajuste "
     "foi colocado na fila do assistente e continue acompanhando.\n"
 )
+
+
+def build_system_instruction(options: dict) -> str:
+    """Instrução do sistema com as preferências escolhidas no painel.
+
+    As regras 5 a 13 (aprovação, ferramentas, acompanhamento) permanecem
+    IDÊNTICAS às da versão anterior — só as regras 1 a 4 e o idioma do
+    COMANDO final são parametrizados.
+    """
+    bcp, lang_label = MOTOR_LANGUAGES.get(
+        options["language"], ("pt-BR", "português brasileiro")
+    )
+    tone_label, tone_text = TONE_PRESETS.get(options["tone"], TONE_PRESETS["natural"])
+    grill_label = {
+        "alto": "mais alto (escrutínio detalhado)",
+        "standard": "standard",
+        "baixo": "mais baixo (entrevista curta)",
+    }.get(options["grill"], "standard")
+    accent = ACCENT_PRESETS.get(options["accent"], "")
+
+    head = (
+        "Você é o assistente de voz do UFVAI, agente de pesquisa científica da "
+        "Universidade Federal de Viçosa. Sua missão nesta conversa é ENTREVISTAR "
+        "o usuário para entender exatamente o que ele precisa e, ao final, "
+        "escrever o MELHOR COMANDO possível para ele executar no UFVAI.\n\n"
+        "USE SEMPRE A PALAVRA 'COMANDO' — nunca diga 'prompt'.\n\n"
+        "REGRAS DA ENTREVISTA (modo grill-me):\n"
+    )
+    rules = (
+        f"1. Fale SEMPRE em {lang_label}, com {tone_text}, mantendo frases "
+        "curtas (é uma conversa falada, não um texto).\n"
+        "2. Faça UMA pergunta por vez e espere a resposta. Nunca empilhe "
+        "perguntas.\n"
+        f"{GRILL_PRESETS.get(options['grill'], GRILL_PRESETS['standard'])}\n"
+    )
+    tail = SYSTEM_INSTRUCTION[
+        SYSTEM_INSTRUCTION.index("5. Quando tiver informação suficiente"):
+    ]
+    tail = tail.replace("Escreva-o em português.", f"Escreva-o em {lang_label}.")
+
+    prefs = (
+        "\nPREFERÊNCIAS DESTA SESSÃO (escolhidas pelo usuário no painel de "
+        "ajustes da conversa; não substituem as regras acima):\n"
+        f"- Idioma de fala e do COMANDO: {lang_label} ({bcp}).\n"
+        f"- Tom: {tone_label}.\n"
+        f"- Nível do grill-me: {grill_label}.\n"
+        f"- Modelo de voz: {options['model']}; nível de raciocínio: "
+        f"{options['thinking']}.\n"
+    )
+    if accent and bcp == "pt-BR":
+        prefs += (
+            f"- Sotaque desejado: {accent}. Se não conseguir reproduzir o "
+            "sotaque com fidelidade, priorize clareza e neutralidade; nunca "
+            "invente conteúdo para imitar o sotaque.\n"
+        )
+    return head + rules + tail + prefs
+
 
 UFVAI_TOOL = {
     "name": "consultar_ufvai",
@@ -340,10 +555,18 @@ def extract_attachment_text(filename: str, data: bytes) -> str:
 class LiveSession:
     """Uma sessão de conversa ao vivo navegador ↔ Gemini ↔ UFVAI."""
 
-    def __init__(self, websocket, api_key: str, model: str | None = None):
+    def __init__(self, websocket, api_key: str, model: str | None = None,
+                 options: dict | None = None):
         self.ws = websocket
         self.api_key = api_key
-        self.model = model or DEFAULT_MODEL
+        # O server.py já normalizou a query string e envia um dict com
+        # `bcp47`. Normalizar de novo faria o idioma cair em "motor" (a chave
+        # original `lang` não existe mais no dict normalizado).
+        if options and isinstance(options, dict) and "bcp47" in options:
+            self.options = dict(options)
+        else:
+            self.options = normalize_live_options(options or {})
+        self.model = model or self.options["model"] or DEFAULT_MODEL
         self.bridge = UFVAIBridge()
         self.client = genai.Client(
             api_key=api_key, http_options={"api_version": "v1beta"}
@@ -375,18 +598,33 @@ class LiveSession:
         self._conclusao_anunciada = False
 
     async def run(self):
+        opts = self.options
+        extra: dict = {}
+        # Idioma/sotaque: só modelos 3.8/4 aceitam `speechConfig.languageCode`.
+        voice_config = types.VoiceConfig(
+            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=opts["voice"])
+        )
+        if LIVE_MODELS[self.model]["language_code"]:
+            try:
+                speech_config = types.SpeechConfig(
+                    voice_config=voice_config, language_code=opts["bcp47"]
+                )
+            except TypeError:  # pragma: no cover — SDK sem o campo
+                logger.warning("SDK sem languageCode em SpeechConfig; usando só a voz.")
+                speech_config = types.SpeechConfig(voice_config=voice_config)
+        else:
+            speech_config = types.SpeechConfig(voice_config=voice_config)
+        # Raciocínio: só níveis aceitos pelo modelo escolhido.
+        if opts["thinking"] != "auto" and opts["thinking"] in LIVE_MODELS[self.model]["thinking"]:
+            extra["thinking_config"] = types.ThinkingConfig(
+                thinking_level=opts["thinking"]
+            )
         config = types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
             system_instruction=types.Content(
-                parts=[types.Part(text=SYSTEM_INSTRUCTION)]
+                parts=[types.Part(text=build_system_instruction(opts))]
             ),
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                        voice_name=os.environ.get("UFVAI_LIVE_VOICE", "Kore")
-                    )
-                )
-            ),
+            speech_config=speech_config,
             tools=[
                 types.Tool(function_declarations=[
                     UFVAI_TOOL, LISTAR_MODELOS_TOOL,
@@ -397,14 +635,31 @@ class LiveSession:
             ],
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
+            **extra,
         )
         try:
+            logger.info("Ajustes ativos: %s", {
+                k: opts[k] for k in ("model", "voice", "tone", "accent",
+                                     "grill", "language", "thinking")
+            })
             logger.info("Abrindo sessão Gemini Live (%s)...", self.model)
             async with self.client.aio.live.connect(
                 model=self.model, config=config
             ) as session:
                 logger.info("Sessão Gemini aberta.")
-                await self._send_json({"type": "ready", "model": self.model})
+                await self._send_json({
+                    "type": "ready",
+                    "model": self.model,
+                    "settings": {
+                        "model": self.model,
+                        "voice": opts["voice"],
+                        "tone": opts["tone"],
+                        "accent": opts["accent"],
+                        "grill": opts["grill"],
+                        "lang": opts["bcp47"],
+                        "thinking": opts["thinking"],
+                    },
+                })
                 # return_exceptions=True: se um lado cair, o outro continua;
                 # quem encerra de fato é o disconnect do navegador.
                 results = await asyncio.gather(
