@@ -275,6 +275,19 @@ SYSTEM_INSTRUCTION = (
     "Explique que o ajuste entrará na FILA DO ASSISTENTE UFVAI, sem interromper "
     "o que já está em execução; depois de enfileirar, diga em VOZ que o ajuste "
     "foi colocado na fila do assistente e continue acompanhando.\n"
+    "14. SESSÃO DE VOZ CORRENTE: no início da conversa, o sistema verifica se "
+    "existe uma sessão chamada 'Assistente de voz (data e hora)' que esteja "
+    "ativa. Quando houver, você receberá uma mensagem automática com o título "
+    "REAL dela. Nesse caso, faça UMA pergunta por VOZ: o usuário quer MONITORAR "
+    "a sessão corrente ou INICIAR UMA NOVA sessão? ESPERE a resposta e chame a "
+    "ferramenta escolher_sessao_voz com 'monitorar' ou 'nova', conforme o que "
+    "ele disse. Não escolha por ele e não invente título, horário ou estado: "
+    "use apenas o que a ferramenta informou. Se ele escolher monitorar, o "
+    "sistema LÊ os resultados já registrados até o momento e você deve OFERECER "
+    "ao usuário um RESUMO CURTO e factual do que aconteceu na sessão (no máximo "
+    "duas frases), sem inventar nada; se não houver resultados, diga isso. "
+    "Depois acompanhe a sessão. Se ele escolher nova, os próximos comandos irão "
+    "para a sessão recém-criada.\n"
 )
 
 
@@ -476,6 +489,39 @@ ENFILEIRAR_AJUSTE_TOOL = {
             }
         },
         "required": ["comando"],
+    },
+}
+
+# ── v0.7.13 (sem bump) — sessão de voz corrente ──────────────────────────
+VERIFICAR_SESSAO_VOZ_TOOL = {
+    "name": "verificar_sessao_voz",
+    "description": (
+        "Verifica no motor UFVAI se existe uma sessão chamada 'Assistente de "
+        "voz (data e hora)' e se ela está ativa. Use quando o usuário perguntar "
+        "sobre uma sessão de voz em andamento. Devolve apenas dados reais."
+    ),
+    "parameters": {"type": "object", "properties": {}},
+}
+
+ESCOLHER_SESSAO_VOZ_TOOL = {
+    "name": "escolher_sessao_voz",
+    "description": (
+        "Aplica a escolha do usuário: 'monitorar' acompanha a sessão de voz "
+        "corrente (o sistema lê os resultados já registrados e devolve um resumo "
+        "factual para você OFFERECER ao usuário); 'nova' inicia uma nova sessão "
+        "com a data/hora atuais no título. Chame SOMENTE depois de ouvir a "
+        "resposta do usuário à pergunta feita por voz. Nunca escolha sozinho."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "acao": {
+                "type": "string",
+                "enum": ["monitorar", "nova"],
+                "description": "'monitorar' = sessão corrente; 'nova' = nova sessão.",
+            }
+        },
+        "required": ["acao"],
     },
 }
 
@@ -1011,6 +1057,11 @@ class LiveSession:
         self._exec_inicio = 0.0
         # Evita o monitor repetir em voz a mesma conclusão já anunciada.
         self._conclusao_anunciada = False
+        # v0.7.13 (sem bump): sessão de voz corrente encontrada no motor e
+        # escolha do usuário (monitorar / nova). O sistema NUNCA escolhe sozinho.
+        self.sessao_voz_encontrada: dict | None = None
+        self.sessao_voz_escolha = ""
+        self._checagem_sessao_task = None
 
     async def run(self):
         opts = self.options
@@ -1046,6 +1097,7 @@ class LiveSession:
                     APRESENTAR_COMANDO_TOOL, EXECutar_COMANDO_TOOL,
                     SOLICITAR_ARQUIVO_TOOL, CONSULTAR_ANDAMENTO_TOOL,
                     ENFILEIRAR_AJUSTE_TOOL,
+                    VERIFICAR_SESSAO_VOZ_TOOL, ESCOLHER_SESSAO_VOZ_TOOL,
                 ])
             ],
             input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -1075,6 +1127,12 @@ class LiveSession:
                         "thinking": opts["thinking"],
                     },
                 })
+                # v0.7.13 (sem bump): verifica se já existe sessão de voz ativa
+                # no motor e pede ao modelo para perguntar ao usuário se ele
+                # quer monitorá-la ou iniciar uma nova. Não bloqueia a conversa.
+                self._checagem_sessao_task = asyncio.create_task(
+                    self._verificar_sessao_inicial(session)
+                )
                 # return_exceptions=True: se um lado cair, o outro continua;
                 # quem encerra de fato é o disconnect do navegador.
                 results = await asyncio.gather(
@@ -1646,10 +1704,179 @@ class LiveSession:
                             "conversa."
                         )},
                     ))
+            elif fc.name == "verificar_sessao_voz":
+                loop = asyncio.get_running_loop()
+                info = await loop.run_in_executor(None, self.bridge.verificar_sessao_voz)
+                if info.get("ok") and info.get("encontrada"):
+                    self.sessao_voz_encontrada = info
+                resumo = str(info.get("resumo") or
+                             "Não foi possível consultar as sessões do motor UFVAI agora.")
+                await self._send_json({
+                    "type": "sessao_voz",
+                    "titulo": str(info.get("titulo") or ""),
+                    "sid": str(info.get("sid") or ""),
+                    "ativa": bool(info.get("ativa")),
+                    "resumo": resumo,
+                })
+                instrucao = (
+                    "Narre em VOZ, em UMA frase curta, APENAS este resumo, "
+                    "sem inventar nada."
+                )
+                if info.get("ok") and info.get("ativa") and not self.sessao_voz_escolha:
+                    instrucao += (
+                        " Depois pergunte ao usuário, em UMA pergunta e esperando "
+                        "a resposta: quer MONITORAR a sessão corrente ou INICIAR "
+                        "UMA NOVA? Ao ouvir a resposta, chame escolher_sessao_voz."
+                    )
+                responses.append(types.FunctionResponse(
+                    name=fc.name, id=fc.id,
+                    response={"ok": bool(info.get("ok")), "resumo": resumo,
+                              "instrucao": instrucao},
+                ))
+            elif fc.name == "escolher_sessao_voz":
+                acao = str(args.get("acao") or "").strip().lower()
+                if acao not in ("monitorar", "nova"):
+                    await self._send_json({
+                        "type": "tool", "name": fc.name, "status": "blocked",
+                        "message": "Escolha inválida — pergunte ao usuário e repita.",
+                    })
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"erro": (
+                            "Escolha inválida. Pergunte NOVAMENTE por VOZ ao "
+                            "usuário se quer monitorar a sessão corrente ou "
+                            "iniciar uma nova. Só chame esta ferramenta depois "
+                            "da resposta, com 'monitorar' ou 'nova'."
+                        )},
+                    ))
+                    continue
+                loop = asyncio.get_running_loop()
+                if acao == "monitorar":
+                    sid = str((self.sessao_voz_encontrada or {}).get("sid") or "")
+                    res = await loop.run_in_executor(
+                        None, self.bridge.monitorar_sessao, sid
+                    )
+                else:
+                    res = await loop.run_in_executor(
+                        None, self.bridge.criar_sessao_voz
+                    )
+                if not res.get("ok"):
+                    erro = str(res.get("erro") or "erro desconhecido")
+                    await self._send_json({
+                        "type": "tool", "name": fc.name, "status": "blocked",
+                        "message": f"Não foi possível aplicar a escolha: {erro}",
+                    })
+                    responses.append(types.FunctionResponse(
+                        name=fc.name, id=fc.id,
+                        response={"ok": False, "erro": (
+                            "Não foi possível aplicar a escolha (" + erro + "). "
+                            "Explique em VOZ, sem inventar, e ofereça tentar "
+                            "de novo. Não diga que está monitorando."
+                        )},
+                    ))
+                    continue
+                self.motor_sid = str(res.get("sid") or "")
+                self.sessao_voz_escolha = acao
+                self._conclusao_anunciada = False
+                await self._send_json({
+                    "type": "sessao_voz_escolhida", "acao": acao,
+                    "titulo": str(res.get("titulo") or ""),
+                    "sid": self.motor_sid,
+                })
+                if acao == "monitorar":
+                    self._garantir_monitor(session)
+                    andamento = await loop.run_in_executor(
+                        None, self.bridge.andamento, self.motor_sid
+                    )
+                    resumo = str(andamento.get("resumo") or "")
+                    historico = await loop.run_in_executor(
+                        None, self.bridge.resumir_sessao, self.motor_sid
+                    )
+                    texto_hist = str(historico.get("resumo") or "")
+                    if resumo:
+                        await self._send_json({
+                            "type": "motor_update", "message": resumo,
+                        })
+                    if texto_hist:
+                        await self._send_json({
+                            "type": "sessao_resumo", "sid": self.motor_sid,
+                            "resumo": texto_hist,
+                            "ok": bool(historico.get("ok")),
+                        })
+                    partes = [
+                        "Diga em VOZ, em UMA frase curta, que vai acompanhar a "
+                        "sessão corrente. Depois OFFEREÇA ao usuário, em até "
+                        "DUAS frases curtas, um RESUMO do que já aconteceu na "
+                        "sessão, usando SOMENTE os dados abaixo e sem inventar "
+                        "nada."
+                    ]
+                    if texto_hist:
+                        partes.append("DADOS REAIS DA SESSÃO: " + texto_hist)
+                    else:
+                        partes.append(
+                            "Não foi possível ler resultados registrados: diga "
+                            "isso com clareza e não invente nada."
+                        )
+                    if resumo:
+                        partes.append("Estado atual: " + resumo)
+                    partes.append(
+                        "No fim, pergunte se ele quer detalhar algum ponto e "
+                        "continue conversando normalmente."
+                    )
+                    instrucao = " | ".join(partes)
+                else:
+                    instrucao = (
+                        "Diga em VOZ, em UMA frase curta, que uma NOVA sessão "
+                        "de voz foi iniciada"
+                        + (" (" + str(res.get("titulo") or "") + ")"
+                           if res.get("titulo") else "")
+                        + ". Os próximos comandos irão para essa nova sessão. "
+                          "Não invente nada e continue conversando."
+                    )
+                responses.append(types.FunctionResponse(
+                    name=fc.name, id=fc.id,
+                    response={"ok": True, "acao": acao, "sid": self.motor_sid,
+                              "instrucao": instrucao},
+                ))
         if responses:
             await session.send_tool_response(function_responses=responses)
 
+    async def _verificar_sessao_inicial(self, session):
+        """No início da conversa, procura sessão 'Assistente de voz (...)'.
 
+        Se ela estiver ativa, a tela recebe os dados reais e o modelo é
+        instruído a PERGUNTAR ao usuário (por voz, uma frase) se prefere
+        monitorar a sessão corrente ou iniciar uma nova. A escolha é dele:
+        o código apenas aplica o que o modelo informar via ferramenta.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+            info = await loop.run_in_executor(None, self.bridge.verificar_sessao_voz)
+            if self._closed or not info.get("ok"):
+                return
+            if not info.get("encontrada") or not info.get("ativa"):
+                return
+            self.sessao_voz_encontrada = info
+            await self._send_json({
+                "type": "sessao_voz",
+                "titulo": str(info.get("titulo") or ""),
+                "sid": str(info.get("sid") or ""),
+                "ativa": True,
+                "resumo": str(info.get("resumo") or ""),
+            })
+            await self._narrar(session, (
+                "[VERIFICAÇÃO AUTOMÁTICA DO UFVAI — não é fala do usuário] "
+                + str(info.get("resumo") or "")
+                + " | Pergunte em VOZ, em UMA frase curta, se o usuário quer "
+                  "MONITORAR esta sessão corrente ou INICIAR UMA NOVA sessão. "
+                  "Espere a resposta dele; só depois chame escolher_sessao_voz "
+                  "com 'monitorar' ou 'nova' conforme o que ele responder. "
+                  "Não escolha por ele e não invente nenhum dado."
+            ))
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Verificação inicial de sessão de voz falhou: %s", exc)
 
     def _garantir_monitor(self, session):
         """Garante UM monitor de andamento por sessão (não duplica tarefas)."""

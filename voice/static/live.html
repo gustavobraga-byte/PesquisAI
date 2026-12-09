@@ -893,6 +893,9 @@ async function connect(){
       const titulos=(m.models||[]).slice(0,6).map(x=>x.name+(x.free?' (grátis)':'')).join(', ');
       log('sys','Modelos disponíveis: '+titulos);}
     else if(m.type==='motor_update'){log('sys','🔄 '+m.message);}
+    else if(m.type==='sessao_voz'){log('sys','🎙️ '+m.resumo+' A assistente vai perguntar o que você prefere.');}
+    else if(m.type==='sessao_voz_escolhida'){log('sys','✅ '+(m.acao==='monitorar'?'Monitorando a sessão corrente':'Nova sessão de voz iniciada')+(m.titulo?' — '+m.titulo:''));}
+    else if(m.type==='sessao_resumo'){log('sys','📄 '+(m.resumo||'Nenhum resultado registrado até o momento.'));}
     else if(m.type==='final_status'){
       const st=document.getElementById('executeStatus');st.style.display='block';
       st.className='note ok';

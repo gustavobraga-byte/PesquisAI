@@ -5,12 +5,37 @@ para o UFVAI, criando sessões e recuperando respostas reais.
 """
 from __future__ import annotations
 
+import re
 import sys
 import time
 import logging
+from datetime import datetime
 from pathlib import Path
 
 logger = logging.getLogger("lfm3-voz")
+
+# ── v0.7.13 (sem bump) — sessões dedicadas à conversa ao vivo ───────────
+# O texto entre parênteses do título é SEMPRE a data/hora atuais da criação.
+SESSAO_VOZ_TITULO = "Assistente de voz ("
+# Case-insensitive: sessões antigas usavam "Assistente de Voz (LFM3-Omni)".
+_SESSAO_VOZ_RE = re.compile(r"^assistente\s+de\s+voz\s*\(", re.IGNORECASE)
+
+
+def titulo_sessao_voz(momento: datetime | None = None) -> str:
+    """Título canônico: ``Assistente de voz (dd/mm/aaaa HH:MM:SS)``.
+
+    Hora local do ambiente; nenhum outro dado é inventado dentro dos
+    parênteses (nem modelo, nem versão, nem identificador).
+    """
+    return (momento or datetime.now()).strftime(
+        SESSAO_VOZ_TITULO + "%d/%m/%Y %H:%M:%S)"
+    )
+
+
+def eh_titulo_sessao_voz(titulo: str) -> bool:
+    """Reconhece tanto o título novo quanto o antigo, sem diferir maiúsculas."""
+    texto = str(titulo or "").strip()
+    return bool(_SESSAO_VOZ_RE.match(texto) and texto.endswith(")"))
 
 # Tenta localizar o pacote pesquisai no projeto UFVAI
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,12 +71,167 @@ class UFVAIBridge:
             if sess:
                 return self.session_id
         
-        # Cria nova sessão dedicada à voz
-        sess = webapi.create_session(title="Assistente de Voz (LFM3-Omni)", agent="UFVAI")
-        if sess:
-            self.session_id = sess["id"]
-            return self.session_id
-        return None
+        # Cria nova sessão dedicada à voz com data/hora atuais no título.
+        return self._registrar_nova_sessao()
+
+    @staticmethod
+    def _fn(nome: str, padrao):
+        """API do motor pode ser ausente em testes — falha fechada, nunca inventa."""
+        funcao = getattr(webapi, nome, None)
+        return funcao if callable(funcao) else padrao
+
+    def _registrar_nova_sessao(self) -> str | None:
+        titulo = titulo_sessao_voz()
+        try:
+            sess = webapi.create_session(title=titulo, agent="UFVAI")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao criar sessão de voz '%s': %s", titulo, exc)
+            return None
+        if not sess or not sess.get("id"):
+            return None
+        self.session_id = str(sess["id"])
+        logger.info("Sessão de voz criada: %s (%s)", titulo, self.session_id)
+        return self.session_id
+
+    def criar_sessao_voz(self) -> dict:
+        """Inicia UMA NOVA sessão de voz (titulo com data/hora atuais)."""
+        if not self.available():
+            return {"ok": False, "erro": "Motor UFVAI não acessível."}
+        titulo = titulo_sessao_voz()
+        try:
+            sess = webapi.create_session(title=titulo, agent="UFVAI")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao criar nova sessão de voz: %s", exc)
+            return {"ok": False, "erro": f"Falha ao criar sessão: {exc}"}
+        if not sess or not sess.get("id"):
+            return {"ok": False, "erro": "Não foi possível criar nova sessão de voz."}
+        self.session_id = str(sess["id"])
+        return {
+            "ok": True, "sid": self.session_id,
+            "titulo": str(sess.get("title") or titulo), "acao": "nova",
+        }
+
+    def verificar_sessao_voz(self) -> dict:
+        """Localiza a sessão 'Assistente de voz (...)' mais recente e seu estado.
+
+        Usa SOMENTE o que as APIs do motor informaram: `sessions()` para o
+        título/sid, `active_sessions()` e `busy` para saber se está ativa.
+        Falha fechada quando o motor não responde.
+        """
+        if not self.available():
+            return {"ok": False, "encontrada": False, "ativa": False,
+                    "resumo": "Não foi possível consultar as sessões do motor UFVAI agora."}
+        try:
+            linhas = self._fn("sessions", lambda: [])() or []
+            ativas = self._fn("active_sessions", lambda: {})() or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao verificar sessões de voz: %s", exc)
+            return {"ok": False, "encontrada": False, "ativa": False,
+                    "resumo": "Não foi possível consultar as sessões do motor UFVAI agora."}
+        if isinstance(ativas, dict) and ativas.get("error"):
+            ativas = {}
+        candidatas = [
+            s for s in linhas
+            if isinstance(s, dict) and eh_titulo_sessao_voz(s.get("title") or "")
+        ]
+        candidatas.sort(
+            key=lambda s: int(s.get("updated") or s.get("created") or 0),
+            reverse=True,
+        )
+        if not candidatas:
+            return {
+                "ok": True, "encontrada": False, "ativa": False,
+                "sid": "", "titulo": "", "total": 0,
+                "resumo": "Nenhuma sessão 'Assistente de voz (...)' foi encontrada no motor UFVAI.",
+            }
+        atual = candidatas[0]
+        sid = str(atual.get("id") or "")
+        titulo = str(atual.get("title") or "")
+        ativa = bool(sid in ativas or int(atual.get("busy") or 0) > 0)
+        return {
+            "ok": True, "encontrada": True, "ativa": ativa,
+            "sid": sid, "titulo": titulo,
+            "busy": int(atual.get("busy") or 0),
+            "updated": int(atual.get("updated") or 0),
+            "total": len(candidatas),
+            "resumo": (
+                "Sessão de voz encontrada: " + titulo
+                + (" (ativa)." if ativa else " (ociosa).")
+            ),
+        }
+
+    def monitorar_sessao(self, sid: str) -> dict:
+        """Reaproveita a sessão corrente — não cria outra e não a renomeia."""
+        sid = str(sid or "")
+        if not sid:
+            return {"ok": False, "erro": "Nenhuma sessão corrente foi informada."}
+        if not self.available():
+            return {"ok": False, "erro": "Motor UFVAI não acessível."}
+        try:
+            sess = self._fn("session", lambda _s: None)(sid)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao acessar sessão %s: %s", sid, exc)
+            return {"ok": False, "erro": "Não foi possível consultar a sessão corrente."}
+        if not sess:
+            return {"ok": False, "erro": "A sessão corrente não está mais disponível no motor."}
+        self.session_id = sid
+        return {
+            "ok": True, "sid": sid,
+            "titulo": str(sess.get("title") or ""), "acao": "monitorar",
+        }
+
+    def resumir_sessao(self, sid: str | None = None, limite: int = 30) -> dict:
+        """Lê os resultados JÁ REGISTRADOS na sessão para oferecer um resumo.
+
+        Factual por construção: apenas `webapi.messages()` é usada como fonte
+        do resumo; se não houver texto registrado, isso é dito explicitamente.
+        Nunca resume com dados de fora da sessão, percentuais inventados ou
+        suposições sobre o que o agente "deve" ter feito.
+        """
+        sid = str(sid or self.session_id or "")
+        if not sid or not self.available():
+            return {"ok": False,
+                    "resumo": "Não foi possível ler os resultados da sessão agora."}
+        try:
+            msgs = self._fn("messages", lambda *_a, **_k: [])(sid, limit=limite) or []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Falha ao ler mensagens da sessão %s: %s", sid, exc)
+            return {"ok": False,
+                    "resumo": "Não foi possível ler os resultados da sessão agora."}
+
+        def trecho(texto, tamanho: int = 240) -> str:
+            return " ".join(str(texto or "").split())[:tamanho]
+
+        com_texto = [
+            m for m in msgs if m.get("role") == "assistant" and trecho(m.get("text"))
+        ]
+        ultima = com_texto[-1] if com_texto else None
+        ferramentas: list[tuple[str, str]] = []
+        for msg in msgs:
+            for tool in (msg.get("tools") or []):
+                nome = str(tool.get("name") or "")
+                if not nome or any(nome == n for n, _s in ferramentas):
+                    continue
+                ferramentas.append((nome, str(tool.get("status") or "unknown")))
+        erros = [trecho(m.get("error"), 120) for m in msgs if m.get("error")]
+        partes = [f"{len(msgs)} mensagem(ns) lida(s) da sessão"]
+        if ultima:
+            partes.append("última resposta com texto: " + trecho(ultima.get("text")))
+        if ferramentas:
+            partes.append("ferramentas usadas: " + ", ".join(
+                f"{nome} ({status})" for nome, status in ferramentas[:6]
+            ))
+        if erros:
+            partes.append(f"{len(erros)} erro(s) registrado(s); último: {erros[-1]}")
+        if not com_texto:
+            partes.append("ainda não há resposta com texto registrada nesta sessão")
+        return {
+            "ok": True, "sid": sid,
+            "total_mensagens": len(msgs),
+            "ultimo_trecho": trecho(ultima.get("text")) if ultima else "",
+            "ferramentas": [nome for nome, _s in ferramentas],
+            "resumo": "Resultados até o momento: " + "; ".join(partes) + ".",
+        }
 
     def list_models(self, limit: int = 24) -> list[dict]:
         """Modelos disponíveis no UFVAI (gratuitos primeiro) para a voz escolher."""
