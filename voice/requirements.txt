@@ -19,3 +19,14 @@ transformers>=4.40
 accelerate>=0.28
 peft>=0.10
 librosa>=0.10
+
+# Leitura de anexos na conversa ao vivo (painel de arquivo da voz)
+# O código tem fallbacks em biblioteca padrão (zip+XML) para docx/xlsx/pptx/ODF;
+# estas libs melhoram a fidelidade e são necessárias para PDF e XLS legado.
+pypdf>=5.0
+python-docx>=1.1
+python-pptx>=1.0
+openpyxl>=3.1
+xlrd>=2.0
+# Opcional: markitdown amplia ainda mais os formatos; OCR de imagem usa o
+# binário tesseract (não é dependência Python).

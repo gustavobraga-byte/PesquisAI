@@ -479,36 +479,349 @@ ENFILEIRAR_AJUSTE_TOOL = {
     },
 }
 
-# Extensões lidas como texto puro; demais formatos tentam extratores opcionais.
+# Extensões lidas como texto puro; os demais formatos usam extratores dedicados.
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml",
-    ".log", ".py", ".sql", ".html", ".htm", ".tex", ".ini", ".toml", ".rtf",
+    ".log", ".py", ".sql", ".html", ".htm", ".tex", ".ini", ".toml",
 }
+IMAGE_EXTENSIONS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+}
+PDF_FALLBACK_MODEL = os.environ.get("UFVAI_VOZ_PDF_MODEL", "gemini-3.5-flash-lite")
 MAX_ATTACHMENT_CHARS = 60_000
 
 
-def extract_attachment_text(filename: str, data: bytes) -> str:
+def _decode_text(data: bytes) -> str:
+    """Decodifica texto respeitando BOM e encodings latinos comuns no Brasil.
+
+    CSVs gerados por Excel/PowerShell em pt-BR costumam vir em cp1252; decodificar
+    como utf-8 com `errors=replace` corromperia acentos.
+    """
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _clean_pdf_text(texto: str) -> str:
+    """Remove NULs e caracteres de controle introduzidos por fontes do PDF."""
+    if not texto:
+        return texto
+    if texto.count("\x00") > len(texto) * 0.15:
+        texto = texto.replace("\x00", "")
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", texto)
+
+
+def _strip_rtf(data: bytes) -> str:
+    """Remove marcadores RTF e decodifica octetos \\'XX (cp1252)."""
+    texto = _decode_text(data)
+    # Tabelas de fonte/estilo podem ter um nível de group aninhado.
+    texto = re.sub(
+        r"\{\\\*?(?:fonttbl|colortbl|stylesheet|info|generator|listtable)\b"
+        r"[^{}]*(?:\{[^{}]*\}[^{}]*)*\}",
+        "", texto, flags=re.I,
+    )
+    texto = re.sub(r"\\'([0-9a-fA-F]{2})",
+                   lambda m: bytes([int(m.group(1), 16)]).decode("cp1252", "replace"),
+                   texto)
+    texto = re.sub(r"\\[a-z]+-?[a-z]*[0-9]* ?", " ", texto, flags=re.I)
+    texto = re.sub(r"[{}]", "", texto)
+    return texto.strip()
+
+
+def _extract_docx_stdlib(data: bytes) -> str:
+    """Extrai texto de .docx com biblioteca padrão (zip + XML), sem python-docx."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def _texto(node) -> str:
+        pedacos: list[str] = []
+        for el in node.iter():
+            if el.tag == W + "t":
+                pedacos.append(el.text or "")
+            elif el.tag == W + "tab":
+                pedacos.append("\t")
+            elif el.tag in (W + "br", W + "cr"):
+                pedacos.append("\n")
+        return "".join(pedacos)
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        if "word/document.xml" not in zf.namelist():
+            raise ValueError("pacote .docx sem word/document.xml")
+        root = ET.fromstring(zf.read("word/document.xml"))
+        body = root.find(W + "body")
+        if body is None:
+            body = root
+        partes: list[str] = []
+        for filho in body:
+            if filho.tag == W + "p":
+                partes.append(_texto(filho))
+            elif filho.tag == W + "tbl":
+                for linha in filho.findall(W + "tr"):
+                    celulas = []
+                    for celula in linha.findall(W + "tc"):
+                        paragrafos = celula.findall(".//" + W + "p")
+                        celulas.append("\n".join(_texto(p) for p in paragrafos))
+                    partes.append(" | ".join(celulas))
+        return "\n".join(partes)
+
+
+def _extract_pptx_stdlib(data: bytes) -> str:
+    """Extrai texto de slides .pptx (zip + XML), sem python-pptx."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+    from pathlib import Path as _Path
+
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        nomes = sorted(
+            n for n in zf.namelist()
+            if re.match(r"ppt/slides/slide\d+\.xml$", n)
+        )
+        if not nomes:
+            raise ValueError("pacote .pptx sem slides")
+        partes: list[str] = []
+        for nome in nomes:
+            root = ET.fromstring(zf.read(nome))
+            textos = [(el.text or "") for el in root.iter(A + "t")]
+            partes.append(f"# {_Path(nome).name}\n" + " ".join(textos))
+        return "\n\n".join(partes)
+
+
+def _extract_odf_stdlib(data: bytes, ext: str) -> str:
+    """Extrai texto de ODT/ODS/ODP (zip + content.xml), sem odfpy."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    T = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+    B = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        if "content.xml" not in zf.namelist():
+            raise ValueError("pacote ODF sem content.xml")
+        root = ET.fromstring(zf.read("content.xml"))
+        partes: list[str] = []
+        if ext == ".ods":
+            for linha in root.iter(B + "table-row"):
+                celulas = [" ".join("".join(c.itertext()).split())
+                           for c in linha if c.tag == B + "table-cell"]
+                if any(celulas):
+                    partes.append(" | ".join(celulas))
+        else:
+            for el in root.iter():
+                if el.tag in (T + "p", T + "h"):
+                    txt = "".join(el.itertext()).strip()
+                    if txt:
+                        partes.append(txt)
+        return "\n".join(partes)
+
+
+def _extract_xlsx_stdlib(data: bytes) -> str:
+    """Extrai texto de XLSX (zip + XML), sem openpyxl."""
+    import io
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        nomes = zf.namelist()
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in nomes:
+            root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in root.findall(S + "si"):
+                shared.append("".join(t.text or "" for t in si.iter(S + "t")))
+        partes: list[str] = []
+        for nome in sorted(
+            n for n in nomes if re.match(r"xl/worksheets/sheet\d+\.xml$", n)
+        ):
+            root = ET.fromstring(zf.read(nome))
+            partes.append(f"# Planilha: {nome}")
+            for linha in root.iter(S + "row"):
+                valores: list[str] = []
+                for celula in linha.findall(S + "c"):
+                    v = celula.find(S + "v")
+                    tipo = celula.get("t")
+                    if tipo == "s" and v is not None and v.text:
+                        idx = int(v.text)
+                        valores.append(shared[idx] if idx < len(shared) else "")
+                    elif tipo == "inlineStr":
+                        bloco = celula.find(S + "is")
+                        valores.append(
+                            "".join(t.text or "" for t in bloco.iter(S + "t"))
+                            if bloco is not None else ""
+                        )
+                    else:
+                        valores.append(v.text if v is not None and v.text else "")
+                if any(valores):
+                    partes.append(" | ".join(valores))
+        return "\n".join(partes)
+
+
+def _extract_epub_stdlib(data: bytes) -> str:
+    """Extrai texto de EPUB (zip + XHTML/HTML), sem dependências."""
+    import io
+    import re as _re
+    import zipfile
+    import html as _html
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        nomes = [
+            n for n in zf.namelist()
+            if n.lower().endswith((".xhtml", ".html", ".htm"))
+        ]
+        if not nomes:
+            raise ValueError("EPUB sem documentos XHTML")
+        partes: list[str] = []
+        for nome in sorted(nomes):
+            bruto = zf.read(nome).decode("utf-8", errors="replace")
+            bruto = _re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", bruto)
+            bruto = _re.sub(r"(?i)<br\s*/?>|</p>|</h[1-6]>|</div>", "\n", bruto)
+            bruto = _re.sub(r"<[^>]+>", " ", bruto)
+            texto = _html.unescape(bruto)
+            texto = "\n".join(linha.strip() for linha in texto.splitlines()
+                              if linha.strip())
+            if texto:
+                partes.append(texto)
+        return "\n\n".join(partes)
+
+
+def _ocr_image_stdlib(data: bytes, ext: str) -> str:
+    """OCR de imagem pelo binário tesseract (quando instalado)."""
+    import subprocess
+    import tempfile
+    from pathlib import Path as _Path
+
+    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        tmp.write(data)
+        caminho = _Path(tmp.name)
+    try:
+        proc = subprocess.run(
+            ["tesseract", str(caminho), "stdout", "-l", "eng", "--psm", "6"],
+            capture_output=True, timeout=60,
+        )
+        texto = proc.stdout.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0 or not texto:
+            raise ValueError("tesseract não retornou texto")
+        return "[OCR — conferir contra a imagem]\n" + texto
+    finally:
+        caminho.unlink(missing_ok=True)
+
+
+def _explorer_office_text(data: bytes, ext: str) -> str:
+    """Reaproveita o leitor de Office do explorador de arquivos do UFVAI.
+
+    ``pesquisai/explorer.py::office_text`` já extrai docx/xlsx/pptx/ODF com
+    biblioteca padrão. A voz recebe bytes (upload), não um caminho, por isso
+    gravamos num arquivo temporário. O módulo fica em ``/tmp/pesquisai``, que
+    não está no PYTHONPATH do servidor de voz — adicionado aqui.
+    """
+    import sys
+    import tempfile
+    from pathlib import Path as _Path
+
+    raiz = "/tmp/pesquisai"
+    if raiz not in sys.path:
+        sys.path.insert(0, raiz)
+    from pesquisai.explorer import office_text  # type: ignore
+
+    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+        tmp.write(data)
+        caminho = _Path(tmp.name)
+    try:
+        return office_text(caminho)
+    finally:
+        caminho.unlink(missing_ok=True)
+
+
+def _extract_pdf_gemini(data: bytes, api_key: str, filename: str) -> str:
+    """Último recurso para PDF: Gemini lê o arquivo inline (pode reformatar)."""
+    from google import genai
+    from google.genai import types
+
+    cliente = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+    resposta = cliente.models.generate_content(
+        model=PDF_FALLBACK_MODEL,
+        contents=[
+            types.Part.from_bytes(data=data, mime_type="application/pdf"),
+            "Transcreva TODO o texto deste documento na ordem em que aparece. "
+            "Não resuma, não comente, não traduza, não invente nada e não use "
+            "formatação Markdown. Se algo estiver ilegível, escreva [ILEGÍVEL].",
+        ],
+        config=types.GenerateContentConfig(temperature=0),
+    )
+    texto = (resposta.text or "").strip()
+    if not texto:
+        raise ValueError("Gemini não retornou texto do PDF")
+    return (
+        f"[EXTRAÇÃO POR MODELO de '{filename}' — conferir contra o original]\n"
+        + texto
+    )
+
+
+def extract_attachment_text(
+    filename: str, data: bytes, api_key: str | None = None
+) -> str:
     """Extrai texto de um anexo enviado pelo painel da conversa ao vivo.
 
-    Never fabrica conteúdo: se nenhum extrator estiver disponível, devolve uma
-    mensagem explícita pedindo ao usuário que cole o texto.
+    Formatos aceitos: txt/md/csv/tsv/json/xml/yaml/log/py/sql/html/tex/ini/toml,
+    rtf, docx, pdf, xlsx/xlsm/xls, pptx, odt/ods/odp, epub e imagens (OCR).
+    Nunca fabrica conteúdo: se nenhum extrator funcionar, devolve mensagem
+    explícita pedindo ao usuário que cole o texto.
     """
     import io
     import tempfile
     from pathlib import Path
 
     ext = Path(filename).suffix.lower()
-    try:
-        if ext in TEXT_EXTENSIONS or not ext:
-            return data.decode("utf-8", errors="replace")
-        if ext == ".pdf":
+    erros: list[str] = []
+
+    def _ok(texto: str) -> bool:
+        return bool(texto and texto.strip())
+
+    # 1) Texto puro — decodificação consciente de BOM/cp1252 (CSV do Excel BR).
+    if ext in TEXT_EXTENSIONS or not ext:
+        return _decode_text(data)
+    if ext == ".rtf":
+        try:
+            return _strip_rtf(data)
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"rtf: {exc}")
+
+    # 2) Imagens — OCR determinístico (o quadro visual é enviado em
+    #    LiveSession._receive_attachment, fora desta função).
+    if ext in IMAGE_EXTENSIONS:
+        try:
+            return _ocr_image_stdlib(data, ext)
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"ocr: {exc}")
+
+    # 3) PDF — extrator determinístico, depois markitdown, depois Gemini.
+    if ext == ".pdf":
+        try:
             try:
                 from pypdf import PdfReader
             except ImportError:
                 from PyPDF2 import PdfReader
-            reader = PdfReader(io.BytesIO(data))
-            return "\n\n".join((page.extract_text() or "") for page in reader.pages)
-        if ext == ".docx":
+            leitor = PdfReader(io.BytesIO(data))
+            texto = _clean_pdf_text("\n\n".join(
+                (pagina.extract_text() or "") for pagina in leitor.pages
+            ))
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"pypdf/PyPDF2: {exc}")
+
+    # 4) DOCX — python-docx, fallback zip+XML, markitdown.
+    if ext == ".docx":
+        try:
             from docx import Document
 
             doc = Document(io.BytesIO(data))
@@ -516,8 +829,23 @@ def extract_attachment_text(filename: str, data: bytes) -> str:
             for tabela in doc.tables:
                 for linha in tabela.rows:
                     partes.append(" | ".join(c.text for c in linha.cells))
-            return "\n".join(partes)
-        if ext in (".xlsx", ".xlsm"):
+            texto = "\n".join(partes)
+            if _ok(texto):
+                return texto
+        except ImportError as exc:
+            erros.append(f"python-docx ausente: {exc}")
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"python-docx: {exc}")
+        try:
+            texto = _extract_docx_stdlib(data)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"docx (stdlib): {exc}")
+
+    # 5) Planilhas.
+    if ext in (".xlsx", ".xlsm"):
+        try:
             from openpyxl import load_workbook
 
             wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -530,21 +858,108 @@ def extract_attachment_text(filename: str, data: bytes) -> str:
                         partes.append(" | ".join(valores))
             wb.close()
             return "\n".join(partes)
-        # Último recurso: markitdown (se instalado no ambiente).
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"openpyxl: {exc}")
         try:
-            from markitdown import MarkItDown
+            texto = _extract_xlsx_stdlib(data)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"xlsx (stdlib): {exc}")
+    if ext == ".xls":
+        try:
+            import xlrd
 
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-                tmp.write(data)
-                tmp_path = Path(tmp.name)
-            try:
-                return MarkItDown().convert(str(tmp_path)).text_content or ""
-            finally:
-                tmp_path.unlink(missing_ok=True)
-        except Exception:  # noqa: BLE001 — extrator opcional
-            pass
+            livro = xlrd.open_workbook(file_contents=data)
+            partes = []
+            for aba in livro.sheets():
+                partes.append(f"# Planilha: {aba.name}")
+                for i in range(aba.nrows):
+                    valores = [str(v) for v in aba.row_values(i)]
+                    if any(valores):
+                        partes.append(" | ".join(valores))
+            return "\n".join(partes)
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"xlrd: {exc}")
+
+    # 6) Apresentações.
+    if ext == ".pptx":
+        try:
+            from pptx import Presentation
+
+            prs = Presentation(io.BytesIO(data))
+            partes: list[str] = []
+            for i, slide in enumerate(prs.slides, 1):
+                textos = [
+                    forma.text for forma in slide.shapes if forma.has_text_frame
+                ]
+                partes.append(f"# Slide {i}\n" + "\n".join(textos))
+            return "\n\n".join(partes)
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"python-pptx: {exc}")
+        try:
+            texto = _extract_pptx_stdlib(data)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"pptx (stdlib): {exc}")
+
+    # 7) Formatos OpenDocument e EPUB (zip + XML, sem dependências).
+    if ext in (".odt", ".ods", ".odp"):
+        try:
+            texto = _extract_odf_stdlib(data, ext)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"odf (stdlib): {exc}")
+    if ext == ".epub":
+        try:
+            texto = _extract_epub_stdlib(data)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"epub (stdlib): {exc}")
+
+    # 8) Mesmo leitor do explorador de arquivos do UFVAI (Office), como
+    #    camada adicional — evita duplicar a lógica de docx/xlsx/pptx/ODF.
+    if ext in (".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"):
+        try:
+            texto = _explorer_office_text(data, ext)
+            if _ok(texto):
+                return texto
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"explorer.office_text: {exc}")
+
+    # 9) markitdown, se disponível (cobre formatos diversos).
+    try:
+        from markitdown import MarkItDown
+
+        with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
+            tmp.write(data)
+            tmp_path = Path(tmp.name)
+        try:
+            texto = MarkItDown().convert(str(tmp_path)).text_content or ""
+            if _ok(texto):
+                return texto
+        finally:
+            tmp_path.unlink(missing_ok=True)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Falha ao extrair texto de %s: %s", filename, exc)
+        erros.append(f"markitdown: {exc}")
+
+    # 10) PDFs com texto em imagem: Gemini lê o arquivo inline (com aviso).
+    if ext == ".pdf":
+        chave = api_key or os.environ.get("GOOGLE_GENERATIVE_AI_API_KEY") \
+            or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if chave:
+            try:
+                return _extract_pdf_gemini(data, chave, filename)
+            except Exception as exc:  # noqa: BLE001
+                erros.append(f"gemini (pdf): {exc}")
+
+    if erros:
+        logger.warning(
+            "Falha ao extrair texto de %s: %s", filename, "; ".join(erros)
+        )
     return (
         f"[Não foi possível extrair o conteúdo de '{filename}' "
         f"({ext or 'sem extensão'}, {len(data)} bytes). O arquivo foi recebido, "
@@ -761,13 +1176,31 @@ class LiveSession:
         filename = str(msg.get("filename") or "arquivo")
         mime = str(msg.get("mime") or "")
         texto = msg.get("text")
+        dados = b""
         if texto is None:
             try:
                 dados = base64.b64decode(msg.get("data") or "")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Base64 inválido no anexo %s: %s", filename, exc)
-                dados = b""
-            texto = extract_attachment_text(filename, dados)
+            texto = extract_attachment_text(filename, dados, api_key=self.api_key)
+            # Imagem: envia também o quadro visual ao Gemini Live, que lê
+            # figuras nativamente (a Live API não aceita upload de arquivo).
+            from pathlib import Path as _Path
+
+            if dados and _Path(filename).suffix.lower() in IMAGE_EXTENSIONS:
+                try:
+                    await session.send_realtime_input(
+                        video=types.Blob(
+                            data=dados,
+                            mime_type=mime or "image/png",
+                        )
+                    )
+                    texto += (
+                        "\n[Imagem também enviada como quadro visual ao Gemini "
+                        "Live — use a visão para interpretar a figura.]"
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Falha ao enviar imagem ao Live: %s", exc)
         texto = str(texto)
         logger.info("Anexo recebido: %s (%d caracteres)", filename, len(texto))
         self.awaiting_attachment = False
