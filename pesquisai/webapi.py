@@ -579,21 +579,42 @@ def messages(sid: str, limit: int = 200) -> list[dict]:
     O motor entrega a página mais recente primeiro; com ``order=asc`` as
     páginas vêm em ordem cronológica. Percorremos o cursor até ter o limite
     pedido (o histórico antigo continua acessível pela rolagem do terminal).
+
+    v0.7.13 (sem bump): o cursor do motor NÃO pode ser combinado com
+    ``order`` (``Cursor cannot be combined with order``, HTTP 400) — a
+    paginação parava na primeira página (50 mensagens) e o histórico longo
+    sumia da interface e da exportação. A primeira página usa
+    ``order=asc``; as seguintes, apenas ``cursor`` (que já codifica a ordem),
+    exatamente como ``ocweb.aggregate_message_pages``.
     """
     rows: list[dict] = []
+    seen: set[str] = set()
     cursor = ""
-    for _ in range(12):
-        path = f"/api/session/{sid}/message?order=asc"
+    for _ in range(24):
         if cursor:
-            path += "&cursor=" + quote(cursor, safe="")
+            path = f"/api/session/{sid}/message?cursor=" + quote(cursor, safe="")
+        else:
+            path = f"/api/session/{sid}/message?order=asc"
         data = engine_json(path, timeout=25)
         if not isinstance(data, dict):
             break
         page = data.get("data")
         if not isinstance(page, list) or not page:
             break
-        rows.extend([r for r in page if isinstance(r, dict)])
+        fresh = 0
+        for item in page:
+            if not isinstance(item, dict):
+                continue
+            mid = str(item.get("id") or "")
+            if mid:
+                if mid in seen:
+                    continue
+                seen.add(mid)
+            rows.append(item)
+            fresh += 1
         if limit and len(rows) >= limit:
+            break
+        if not fresh:
             break
         nxt = (data.get("cursor") or {}).get("next")
         if not nxt or nxt == cursor:

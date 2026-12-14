@@ -54,8 +54,9 @@
     <div class="card selectable c local" id="cardLocal">
       <div class="ic" id="iconLocal"></div>
       <h2>LFM3 Local</h2>
-      <p>Modelo ajustado para o UFVAI que roda no seu ambiente. Seus áudios não
-      saem da máquina — maior privacidade, porém exige mais computação.</p>
+      <p>Modelo ajustado para o UFVAI que roda no seu ambiente, na MESMA conversa
+      ao vivo do Gemini Live (mesma tela, mesmos ajustes). Seus áudios não saem
+      da máquina — maior privacidade, porém exige mais computação.</p>
       <div class="meta">
         <div class="line"><span id="privIcon"></span><span>Maior privacidade: processamento 100% local.</span></div>
         <div class="line"><span id="cpuIcon"></span><span>Requer mais computação e o download do modelo (4,1 GB), feito só se você escolher.</span></div>
@@ -93,8 +94,8 @@ async function checkGoogle(){
   }catch{ document.getElementById('googleStatus').textContent='Servidor de voz indisponível.'; }
 }
 // Sem chave -> tela de pedido de chave (igual ao início do UFVAI); com chave -> direto.
-document.getElementById('cardGoogle').onclick=()=>{try{localStorage.setItem('ufvai_voice_engine','google')}catch(e){} location.href=ufvaiVoiceBase+(googleReady?'/live':'/key');};
-document.getElementById('cardLocal').onclick=()=>{try{localStorage.setItem('ufvai_voice_engine','local')}catch(e){} location.href=ufvaiVoiceBase+'/local';};
+document.getElementById('cardGoogle').onclick=()=>{try{localStorage.setItem('ufvai_voice_engine','google');sessionStorage.setItem('ufvai_voice_engine_session','google')}catch(e){} location.href=ufvaiVoiceBase+(googleReady?'/live?engine=google':'/key');};
+document.getElementById('cardLocal').onclick=()=>{try{localStorage.setItem('ufvai_voice_engine','lfm3');sessionStorage.setItem('ufvai_voice_engine_session','lfm3')}catch(e){} location.href=ufvaiVoiceBase+'/live?engine=lfm3';};
 checkGoogle();
 </script>
 </body>

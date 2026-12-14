@@ -467,20 +467,49 @@ def _write_default_model(model_id: str, variant: str = "") -> str:
 
 
 def _ensure_google_default_model() -> str:
-    """Com chave do Google presente, o padrão é o Gemini configurado.
+    """LEGADO (v0.7.10): com chave do Google, o padrão é o Gemini configurado.
 
-    Regra da v0.7.10 (pedido do autor): "se o usuário tem uma key do google o
-    modelo padrão é o gemini 3.5 flash" — inclusive nos próximos usos. Para
-    não brigar com quem escolheu outro provedor de propósito, o override fica
-    em ``UFVAI_GOOGLE_MODEL`` e o desligamento em ``UFVAI_GOOGLE_MODEL_LOCK=0``.
+    v0.7.13 (sem bump): o pedido do autor mudou — "o modelo padrão quando abre,
+    se o usuário não selecionar um modelo preferido, deve ser o big pickle com
+    fallback para o gemini-flash-lite-latest e depois os gratuitos". Esta
+    função continua existindo para compatibilidade, mas só é usada quando
+    ``UFVAI_GOOGLE_MODEL_LOCK=1`` (opt-in explícito no comportamento antigo);
+    o padrão agora é :func:`_apply_model_policy`.
     """
     from . import onboarding as _ob
 
-    if str(os.environ.get("UFVAI_GOOGLE_MODEL_LOCK", "1")).strip() in ("0", "false", "no"):
+    if str(os.environ.get("UFVAI_GOOGLE_MODEL_LOCK", "")).strip().lower() not in (
+        "1", "true", "yes",
+    ):
         return ""
     if not _ob.google_key_present(_env):
         return ""
     return _write_default_model(_ob.google_model(), _ob.google_variant())
+
+
+def _apply_model_policy(reason: str = "boot") -> str:
+    """Aplica a política de modelo padrão + cadeia de fallback (v0.7.13).
+
+    Sem preferência explícita do usuário: Big Pickle → Gemini Flash-Lite →
+    demais gratuitos disponíveis. Com preferência: a escolha é respeitada.
+    Grava o ``opencode.json`` (raiz + agente UFVAI) e o arquivo da cadeia
+    lido pelo plugin ``ufvai-retry``. Nunca levanta: o boot não pode cair por
+    causa do modelo.
+    """
+    try:
+        if _ensure_google_default_model():
+            return "google"
+        from . import model_policy as _mp
+
+        ids = _mp.catalog_ids_from_cli() or _mp.catalog_ids()
+        resolved = _mp.resolve(_mp.get_policy(), ids)
+        selector = _mp.apply_to_engine(resolved, catalog_ids_=ids)
+        if selector:
+            logger.info("política de modelo (%s): %s", reason, selector)
+        return selector
+    except Exception as exc:  # noqa: BLE001 — preferência nunca derruba o boot
+        logger.warning("política de modelo não aplicada (%s): %s", reason, exc)
+        return ""
 
 
 def load_keys_from_drive(
@@ -525,14 +554,14 @@ def load_keys_from_drive(
                         _wf.writelines(lines)
                 except Exception:
                     pass
-    # v0.7.10: com chave do Google, o modelo padrão é o Gemini configurado —
-    # no boot e em qualquer recarga de chaves (inclusive /api/apikey/apply).
+    # v0.7.13 (sem bump): a política de modelo vale no boot e em qualquer
+    # recarga de chaves (inclusive /api/apikey/apply). Conectar uma chave NÃO
+    # muda o padrão: Big Pickle → Gemini Flash-Lite → gratuitos disponíveis,
+    # salvo preferência explícita do usuário.
     try:
-        from . import onboarding as _onb
-        if _onb.google_key_present(env_dict) or saved_keys.get("google"):
-            _ensure_google_default_model()
+        _apply_model_policy("chaves")
     except Exception as _exc:  # noqa: BLE001
-        logger.debug("modelo padrão do Google não aplicado: %s", _exc)
+        logger.debug("política de modelo não aplicada: %s", _exc)
     return loaded
 
 
@@ -4904,10 +4933,19 @@ def start_wrapper_server():
                     os.environ[_env_var] = key
                     _env[_env_var] = key
                 _model = ""
-                if provider == "google":
-                    _model = _ensure_google_default_model()
+                if str(os.environ.get("UFVAI_GOOGLE_MODEL_LOCK", "")).strip().lower() in (
+                    "1", "true", "yes",
+                ):
+                    # Comportamento legado (v0.7.10): conectar provedor define o padrão.
+                    if provider == "google":
+                        _model = _ensure_google_default_model()
+                    else:
+                        _model = _write_default_model(_ob.default_model_for(provider))
                 else:
-                    _model = _write_default_model(_ob.default_model_for(provider))
+                    # v0.7.13 (sem bump): conectar uma chave NÃO muda o padrão —
+                    # vale a cadeia Big Pickle → Gemini Flash-Lite → gratuitos,
+                    # salvo preferência explícita do usuário.
+                    _model = _apply_model_policy("provedor")
                 try:
                     _tel_event("onboarding_provider", {"provider": provider[:24]})
                 except Exception:  # noqa: BLE001
@@ -5806,6 +5844,17 @@ def start_wrapper_server():
                 except Exception as exc:  # noqa: BLE001
                     self._json(500, {"ok": False, "error": f"Falha ao gravar o modelo padrão: {exc}"[:300]})
                     return
+                # v0.7.13 (sem bump): a escolha explícita vira PREFERÊNCIA do
+                # usuário (prefs.json no Drive) e sincroniza o modelo do agente
+                # UFVAI + o arquivo da cadeia do plugin de retry.
+                try:
+                    from . import model_policy as _mp
+                    _prov, _mid = _model_id.split("/", 1)
+                    _resolved = _mp.remember_choice({"providerID": _prov, "id": _mid})
+                    if _resolved:
+                        _mp.apply_to_engine(_resolved)
+                except Exception as _exc:  # noqa: BLE001
+                    logger.debug("preferência de modelo não gravada: %s", _exc)
                 self._json(200, {"ok": True, "model": _model_id})
                 return
 

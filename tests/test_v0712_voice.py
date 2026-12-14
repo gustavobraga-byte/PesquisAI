@@ -49,10 +49,17 @@ def test_download_usa_cli_hf_moderna():
 
 
 def test_barra_de_progresso_na_ui():
-    html = (ROOT / "voice/static/local.html").read_text(encoding="utf-8")
-    assert "progPct" in html
+    # v0.7.13 (sem bump): a barra de progresso do download do modelo local
+    # migrou de local.html para o painel do modelo local em live.html (a
+    # MESMA página do Gemini Live); /local virou redirect legado.
+    html = (ROOT / "voice/static/live.html").read_text(encoding="utf-8")
+    assert "localModelBar" in html
     assert "Tentar novamente" in html
-    assert "scheduleCheck(1200)" in html
+    assert "checkLocalModel" in html
+    assert "1200" in html
+    assert "/api/local/status" in html
+    legado = (ROOT / "voice/static/local.html").read_text(encoding="utf-8")
+    assert "/live?engine=lfm3" in legado
 
 
 def test_proxy_voz_post_sem_dupla_leitura():

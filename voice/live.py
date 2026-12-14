@@ -24,14 +24,59 @@ import os
 import re
 import time
 
-from google import genai
-from google.genai import types
+# v0.7.13 (sem bump): o import do SDK do Gemini passou a ser tolerante a falha.
+# O motor local (LFM3-Omni, voice/live_local.py) usa EXATAMENTE a mesma sessão,
+# as mesmas ferramentas e os mesmos eventos — e não pode depender do SDK do
+# Google para subir. Quando o SDK falta, o módulo continua importando e só a
+# criação de uma sessão Gemini falha, com mensagem acionável.
+try:  # pragma: no cover — caminho com o SDK instalado
+    from google import genai
+    from google.genai import types
+
+    _GENAI_IMPORT_ERROR: Exception | None = None
+except Exception as _exc:  # noqa: BLE001 — sem o SDK, o motor local segue vivo
+    genai = None  # type: ignore[assignment]
+    _GENAI_IMPORT_ERROR = _exc
+
+    class _LocalTypes:
+        """Substituto mínimo de ``google.genai.types`` para o motor local.
+
+        Cobre só o que os métodos herdados de ``LiveSession`` constroem
+        (``Blob``, ``Part``, ``Content`` e ``FunctionResponse``); nenhum
+        atributo é inventado — são os mesmos campos lidos pelo adaptador.
+        """
+
+        def __init__(self, **campos):
+            for nome, valor in campos.items():
+                setattr(self, nome, valor)
+
+        def __repr__(self) -> str:  # pragma: no cover — diagnóstico
+            return f"{type(self).__name__}({self.__dict__})"
+
+    class _TypesShim:
+        Blob = type("Blob", (_LocalTypes,), {})
+        Part = type("Part", (_LocalTypes,), {})
+        Content = type("Content", (_LocalTypes,), {})
+        FunctionResponse = type("FunctionResponse", (_LocalTypes,), {})
+        FunctionCall = type("FunctionCall", (_LocalTypes,), {})
+
+    types = _TypesShim  # type: ignore[assignment]
 
 from bridge import UFVAIBridge
 
 logger = logging.getLogger("lfm3-voz.live")
 
 DEFAULT_MODEL = os.environ.get("UFVAI_LIVE_MODEL", "gemini-3.8-live")
+
+# ── v0.7.13 (sem bump) — motor local na MESMA interface da conversa ao vivo ──
+# O LFM3-Omni entra como um "modelo" da conversa, com os mesmos eventos, o
+# mesmo menu de ajustes e as mesmas ferramentas do Gemini Live. Não há
+# function calling nativo nem streaming: a adaptação fica em live_local.py.
+LFM3_LOCAL_MODEL_ID = "lfm3-omni-2b"
+LFM3_LOCAL_MODEL_LABEL = "LFM3-Omni 2B (local)"
+LFM3_ENGINES = frozenset({"google", "lfm3"})
+# Gênero da voz sintetizada localmente (o motor local não tem lista de vozes).
+LFM3_GENDERS = frozenset({"feminina", "masculina"})
 
 # ── Opções do painel de ajustes (v0.7.13, sem bump) ───────────────────
 # Modelos confirmados na documentação oficial da Gemini Live API (dez/2026).
@@ -163,12 +208,44 @@ def motor_language() -> str:
 
 
 def normalize_live_options(params) -> dict:
-    """Valida as opções recebidas na URL do WebSocket contra listas fixas."""
+    """Valida as opções recebidas na URL do WebSocket contra listas fixas.
+
+    v0.7.13 (sem bump): aceita ``engine`` (``google`` — padrão, comportamento
+    IDÊNTICO ao anterior — ou ``lfm3``). No motor local o modelo é fixo
+    (``LFM3_LOCAL_MODEL_ID``), o raciocínio é sempre ``auto`` (o modelo não
+    expõe ``thinkingLevel``) e a voz é escolhida por gênero.
+    """
     get = params.get if hasattr(params, "get") else (lambda _k, _d="": _d)
 
     def pick(key, allowed, default):
         value = str(get(key) or "").strip()
         return value if value in allowed else default
+
+    engine = pick("engine", LFM3_ENGINES, "google")
+    lang_raw = pick("lang", set(MOTOR_LANGUAGES) | {"motor"}, "motor")
+    lang = motor_language() if lang_raw == "motor" else lang_raw
+    opcoes = {
+        "engine": engine,
+        "tone": pick("tone", TONE_PRESETS.keys(), "natural"),
+        "accent": pick("accent", ACCENT_PRESETS.keys(), "neutro"),
+        "grill": pick("grill", GRILL_PRESETS.keys(), "standard"),
+        "language": lang,
+        "bcp47": MOTOR_LANGUAGES.get(lang, ("pt-BR", "português brasileiro"))[0],
+    }
+    if engine == "lfm3":
+        # Gênero pode chegar como `gender` (painel novo) ou como `voice`
+        # (painel antigo, que mandava a voz da lista do Gemini).
+        gender = pick("gender", LFM3_GENDERS, pick("voice", LFM3_GENDERS, "feminina"))
+        opcoes.update({
+            "model": LFM3_LOCAL_MODEL_ID,
+            "model_label": LFM3_LOCAL_MODEL_LABEL,
+            # `voice` mantém a chave do evento `ready` e do painel de ajustes;
+            # no motor local ela carrega o gênero da voz sintetizada.
+            "voice": gender,
+            "gender": gender,
+            "thinking": "auto",
+        })
+        return opcoes
 
     default_model = DEFAULT_MODEL if DEFAULT_MODEL in LIVE_MODELS else "gemini-3.8-live"
     model = pick("model", LIVE_MODELS.keys(), default_model)
@@ -176,19 +253,14 @@ def normalize_live_options(params) -> dict:
     voice = str(get("voice") or "").strip() or default_voice
     if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", voice):
         voice = default_voice if re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", default_voice) else "Kore"
-    lang_raw = pick("lang", set(MOTOR_LANGUAGES) | {"motor"}, "motor")
-    lang = motor_language() if lang_raw == "motor" else lang_raw
     thinking = pick("thinking", LIVE_MODELS[model]["thinking"] | {"auto"}, "auto")
-    return {
+    opcoes.update({
         "model": model,
         "voice": voice,
-        "tone": pick("tone", TONE_PRESETS.keys(), "natural"),
-        "accent": pick("accent", ACCENT_PRESETS.keys(), "neutro"),
-        "grill": pick("grill", GRILL_PRESETS.keys(), "standard"),
-        "language": lang,
-        "bcp47": MOTOR_LANGUAGES.get(lang, ("pt-BR", "português brasileiro"))[0],
         "thinking": thinking,
-    }
+    })
+    return opcoes
+
 
 
 # ── Protocolo grill-me ───────────────────────────────────────────────
@@ -813,7 +885,8 @@ def _extract_pdf_gemini(data: bytes, api_key: str, filename: str) -> str:
 
 
 def extract_attachment_text(
-    filename: str, data: bytes, api_key: str | None = None
+    filename: str, data: bytes, api_key: str | None = None,
+    permitir_gemini: bool = True,
 ) -> str:
     """Extrai texto de um anexo enviado pelo painel da conversa ao vivo.
 
@@ -821,6 +894,10 @@ def extract_attachment_text(
     rtf, docx, pdf, xlsx/xlsm/xls, pptx, odt/ods/odp, epub e imagens (OCR).
     Nunca fabrica conteúdo: se nenhum extrator funcionar, devolve mensagem
     explícita pedindo ao usuário que cole o texto.
+
+    v0.7.13 (sem bump): ``permitir_gemini=False`` desliga o último recurso de
+    PDF via Gemini — usado pelo motor local, que precisa degradar para os
+    extratores locais mesmo quando existe chave no ambiente.
     """
     import io
     import tempfile
@@ -993,7 +1070,7 @@ def extract_attachment_text(
         erros.append(f"markitdown: {exc}")
 
     # 10) PDFs com texto em imagem: Gemini lê o arquivo inline (com aviso).
-    if ext == ".pdf":
+    if ext == ".pdf" and permitir_gemini:
         chave = api_key or os.environ.get("GOOGLE_GENERATIVE_AI_API_KEY") \
             or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if chave:
@@ -1016,6 +1093,10 @@ def extract_attachment_text(
 class LiveSession:
     """Uma sessão de conversa ao vivo navegador ↔ Gemini ↔ UFVAI."""
 
+    # v0.7.13 (sem bump): o motor local desliga o último recurso de PDF via
+    # Gemini (não há chave nem modelo de visão nessa sessão).
+    permite_gemini_pdf = True
+
     def __init__(self, websocket, api_key: str, model: str | None = None,
                  options: dict | None = None):
         self.ws = websocket
@@ -1027,11 +1108,12 @@ class LiveSession:
             self.options = dict(options)
         else:
             self.options = normalize_live_options(options or {})
+        # v0.7.13 (sem bump): motor da conversa ("google" | "lfm3"). O motor
+        # local sobrepõe __init__/run/_upstream e reaproveita TODO o resto.
+        self.engine = str(self.options.get("engine", "google") or "google")
         self.model = model or self.options["model"] or DEFAULT_MODEL
         self.bridge = UFVAIBridge()
-        self.client = genai.Client(
-            api_key=api_key, http_options={"api_version": "v1beta"}
-        )
+        self.client = self._make_client(api_key)
         self._closed = False
         # Controle de estado do fluxo: o comando só pode ser executado depois
         # de apresentado ao usuário e de ele ter confirmado por voz/fala.
@@ -1062,6 +1144,61 @@ class LiveSession:
         self.sessao_voz_encontrada: dict | None = None
         self.sessao_voz_escolha = ""
         self._checagem_sessao_task = None
+
+    def _make_client(self, api_key: str):
+        """Cria o cliente do Gemini Live (sobreponível pelo motor local).
+
+        v0.7.13 (sem bump): a criação do cliente saiu do ``__init__`` para um
+        método, para que ``LocalLiveSession`` (voice/live_local.py) possa
+        reaproveitar a sessão sem o SDK do Google.
+        """
+        if genai is None:  # pragma: no cover — só sem o SDK instalado
+            raise RuntimeError(
+                "O SDK google-genai não está disponível neste ambiente "
+                f"({_GENAI_IMPORT_ERROR}). Instale com `pip install google-genai` "
+                "para usar a conversa ao vivo do Gemini — ou escolha o motor "
+                "local LFM3-Omni, que não precisa do SDK."
+            )
+        return genai.Client(
+            api_key=api_key, http_options={"api_version": "v1beta"}
+        )
+
+    @staticmethod
+    def _detect_approval(text: str) -> bool:
+        """Detecta confirmação explícita do usuário (voz ou texto).
+
+        Regex com fronteira de palavra + guarda de negação: "assim" não
+        aprova por conter "sim"; "não, espera" nunca aprova. v0.7.13 (sem
+        bump): extraído do ``_upstream`` para ser reutilizado também pelo
+        motor local (voice/live_local.py).
+        """
+        confirmacoes = re.compile(
+            r"\b(sim|aprovado|aprovada|aprove|pode executar|"
+            r"pode ir|pode sim|pode mandar|pode enviar|pode|"
+            r"manda|mande|envia|envie|executa|execute|executar|"
+            r"ok|okay|certo|fechado|concordo|confirmo|confirmado|"
+            r"isso mesmo|perfeito)\b"
+        )
+        negacoes = re.compile(
+            r"\b(não|nao|nunca|espera|espere|calma|ainda não|"
+            r"ainda nao|não pode|nao pode|não quero|nao quero)\b"
+        )
+        baixo = str(text or "").lower()
+        return bool(confirmacoes.search(baixo) and not negacoes.search(baixo))
+
+    async def _registrar_aprovacao(self, texto: str) -> bool:
+        """Aplica a aprovação detectada e avisa a tela. Devolve o resultado."""
+        if not self._detect_approval(texto):
+            return False
+        self.user_approved = True
+        logger.info("Usuário APROVOU o comando por voz.")
+        if self.ajuste_pendente:
+            self.ajuste_aprovado = True
+            logger.info("Usuário APROVOU o ajuste para a fila do assistente.")
+        await self._send_json({
+            "type": "user_approved", "message": "Aprovação recebida."
+        })
+        return True
 
     async def run(self):
         opts = self.options
@@ -1181,31 +1318,10 @@ class LiveSession:
                 if kind == "text":
                     user_txt = msg.get("text", "")
                     logger.info("Texto do usuário: %s", user_txt[:80])
-                    # Detecta confirmação por voz/fala do usuário.
-                    # Regex com fronteira de palavra + guarda de negação:
-                    # "assim" não aprova por conter "sim"; "não, espera"
-                    # nunca aprova.
-                    confirmacoes = re.compile(
-                        r"\b(sim|aprovado|aprovada|aprove|pode executar|"
-                        r"pode ir|pode sim|pode mandar|pode enviar|pode|"
-                        r"manda|mande|envia|envie|executa|execute|executar|"
-                        r"ok|okay|certo|fechado|concordo|confirmo|confirmado|"
-                        r"isso mesmo|perfeito)\b"
-                    )
-                    negacoes = re.compile(
-                        r"\b(não|nao|nunca|espera|espere|calma|ainda não|"
-                        r"ainda nao|não pode|nao pode|não quero|nao quero)\b"
-                    )
-                    baixo = user_txt.lower()
-                    if confirmacoes.search(baixo) and not negacoes.search(baixo):
-                        self.user_approved = True
-                        logger.info("Usuário APROVOU o comando por voz.")
-                        if self.ajuste_pendente:
-                            self.ajuste_aprovado = True
-                            logger.info("Usuário APROVOU o ajuste para a fila do assistente.")
-                        await self._send_json({
-                            "type": "user_approved", "message": "Aprovação recebida."
-                        })
+                    # Detecta confirmação por voz/fala do usuário (v0.7.13:
+                    # a regra ficou em _detect_approval/_registrar_aprovacao,
+                    # compartilhada com o motor local).
+                    await self._registrar_aprovacao(user_txt)
                     # send_client_content(turn_complete=True) força a resposta;
                     # send_realtime_input(text=...) ficaria aguardando VAD.
                     await session.send_client_content(
@@ -1240,7 +1356,12 @@ class LiveSession:
                 dados = base64.b64decode(msg.get("data") or "")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Base64 inválido no anexo %s: %s", filename, exc)
-            texto = extract_attachment_text(filename, dados, api_key=self.api_key)
+            texto = extract_attachment_text(
+                filename, dados, api_key=self.api_key,
+                # v0.7.13 (sem bump): o motor local degrada para os extratores
+                # locais (não há chave nem modelo de visão nessa sessão).
+                permitir_gemini=self.permite_gemini_pdf,
+            )
             # Imagem: envia também o quadro visual ao Gemini Live, que lê
             # figuras nativamente (a Live API não aceita upload de arquivo).
             from pathlib import Path as _Path

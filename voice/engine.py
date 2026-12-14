@@ -17,7 +17,30 @@ import soundfile as sf
 logger = logging.getLogger("lfm3-voz")
 
 BASE = Path(__file__).resolve().parent
-MODEL_DIR = BASE / "model"
+
+
+def _default_model_dir() -> Path:
+    """Pasta dos pesos do LFM3-Omni — PERSISTENTE entre reinícios do Colab.
+
+    v0.7.13 (sem bump): antes era ``voice/model`` dentro de ``/tmp``, apagado
+    a cada reinício do ambiente — o modelo tinha de ser baixado de novo (e a
+    UI dizia "não carregado" mesmo após testar). Agora, com o Drive montado,
+    os pesos ficam em ``PesquisAI/modelos/lfm3-omni-2b``; ``UFVAI_LFM3_MODEL_DIR``
+    sobrescreve nos dois modos (offline: aponte para disco local).
+    """
+    override = str(os.environ.get("UFVAI_LFM3_MODEL_DIR", "") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    drive_base = Path("/content/drive/My Drive/PesquisAI")
+    try:
+        if drive_base.is_dir():
+            return drive_base / "modelos" / "lfm3-omni-2b"
+    except OSError:
+        pass
+    return BASE / "model"
+
+
+MODEL_DIR = _default_model_dir()
 ADAPTER_DIR = BASE / "adapter"
 
 

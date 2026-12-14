@@ -31,6 +31,8 @@ from live import (
     motor_language,
     normalize_live_options,
 )
+# v0.7.13 (sem bump): motor local na mesma interface da conversa ao vivo.
+from live_local import LocalLiveSession
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("lfm3-voz")
@@ -362,6 +364,36 @@ def live_page():
 @app.websocket("/ws/live")
 async def live_ws(ws: WebSocket):
     await ws.accept()
+    # Canais de ajustes, em ordem de confiabilidade:
+    #  1) primeira mensagem JSON enviada pelo navegador (o proxy externo do
+    #     Colab pode remover a query string do upgrade WebSocket);
+    #  2) query string da URL (compatibilidade com versões anteriores).
+    raw = dict(ws.query_params)
+    by_message = False
+    try:
+        first = await asyncio.wait_for(ws.receive_json(), timeout=1.5)
+    except Exception:  # noqa: BLE001 — cliente antigo não envia nada
+        first = None
+    if isinstance(first, dict) and first.get("type") == "settings":
+        payload = first.get("settings") or first
+        for key in ("model", "voice", "tone", "accent", "grill", "lang",
+                    "thinking", "engine", "gender"):
+            if key in payload:
+                raw[key] = payload[key]
+        by_message = True
+    options = normalize_live_options(raw)
+    # Diagnóstico sem segredos: nunca registra a chave de API.
+    logger.info(
+        "Opções recebidas (query=%s, via mensagem=%s): %s",
+        dict(ws.query_params), by_message, raw,
+    )
+    if options.get("engine") == "lfm3":
+        # v0.7.13 (sem bump): o motor local NÃO precisa de chave do Gemini —
+        # tudo roda na máquina (ASR, chat e TTS do LFM3-Omni).
+        session = LocalLiveSession(ws, api_key="", options=options)
+        await session.run()
+        return
+
     api_key = (
         os.environ.get("GEMINI_API_KEY")
         or os.environ.get("GOOGLE_API_KEY")
@@ -376,28 +408,6 @@ async def live_ws(ws: WebSocket):
         })
         await ws.close()
         return
-    # Canais de ajustes, em ordem de confiabilidade:
-    #  1) primeira mensagem JSON enviada pelo navegador (o proxy externo do
-    #     Colab pode remover a query string do upgrade WebSocket);
-    #  2) query string da URL (compatibilidade com versões anteriores).
-    raw = dict(ws.query_params)
-    by_message = False
-    try:
-        first = await asyncio.wait_for(ws.receive_json(), timeout=1.5)
-    except Exception:  # noqa: BLE001 — cliente antigo não envia nada
-        first = None
-    if isinstance(first, dict) and first.get("type") == "settings":
-        payload = first.get("settings") or first
-        for key in ("model", "voice", "tone", "accent", "grill", "lang", "thinking"):
-            if key in payload:
-                raw[key] = payload[key]
-        by_message = True
-    options = normalize_live_options(raw)
-    # Diagnóstico sem segredos: nunca registra a chave de API.
-    logger.info(
-        "Opções recebidas (query=%s, via mensagem=%s): %s",
-        dict(ws.query_params), by_message, raw,
-    )
     session = LiveSession(ws, api_key=api_key, options=options)
     await session.run()
 

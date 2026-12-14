@@ -225,6 +225,40 @@ def _handle_api(method: str, path: str, query: dict, body: dict) -> tuple[int, A
         return 200, explorer.delete(str(body.get("path") or ""))
     if resource == "about" and method == "GET":
         return 200, webapi.about()
+    if resource == "model-policy":
+        # v0.7.13 (sem bump): sequência do modelo padrão e do fallback
+        # (Big Pickle → Gemini Flash-Lite → gratuitos; ou a preferência do
+        # usuário), visível e editável nos Ajustes.
+        from . import model_policy as _mp
+
+        if method == "GET":
+            return 200, _mp.api_get()
+        if method == "POST":
+            try:
+                return 200, _mp.api_post(body)
+            except ValueError as exc:
+                return 400, {"ok": False, "error": str(exc)}
+    if resource == "share":
+        # v0.7.13 (sem bump): compartilhamento via Google Drive + recebimento.
+        from . import share as _share
+
+        sub = parts[3] if len(parts) > 3 else ""
+        try:
+            if sub == "catalog" and method == "GET":
+                sid = str(query.get("sid", [""])[0] or "")
+                return 200, _share.api_catalog(sid)
+            if sub == "" and method == "POST":
+                return 200, _share.api_create(body)
+            if sub == "list" and method == "GET":
+                return 200, _share.api_list()
+            if sub == "revoke" and method == "POST":
+                return 200, _share.api_revoke(body)
+            if sub == "receive" and method == "POST":
+                return 200, _share.api_receive(body)
+        except _share.ShareError as exc:
+            return 400, {"ok": False, "error": str(exc)}
+        except Exception as exc:  # noqa: BLE001 — erro interno vira 502 com mensagem
+            return 502, {"ok": False, "error": f"Falha no compartilhamento: {exc}"[:300]}
     if resource == "agent-state" and method == "GET":
         # v0.7.11-web30: estado do agente (ativo/ocioso) — o cabeçalho do
         # wrapper pergunta aqui (o wrapper pode estar numa versão antiga,
@@ -358,6 +392,18 @@ def _handle_api(method: str, path: str, query: dict, body: dict) -> tuple[int, A
         if action == "model" and method == "POST":
             model = body.get("model") or {}
             result = webapi.set_model(sid, model)
+            if result.get("ok"):
+                # v0.7.13 (sem bump): escolha explícita no seletor vira
+                # PREFERÊNCIA do usuário (prefs.json no Drive + cadeia do
+                # plugin). Best-effort: nunca quebra a troca de modelo.
+                try:
+                    from . import model_policy as _mp
+
+                    _resolved = _mp.remember_choice(model)
+                    if _resolved:
+                        _mp.apply_to_engine(_resolved)
+                except Exception:  # noqa: BLE001
+                    pass
             return (200 if result.get("ok") else 502), result
         if action == "agent" and method == "POST":
             agent = str(body.get("agent") or "").strip()

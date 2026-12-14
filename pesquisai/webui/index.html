@@ -91,7 +91,11 @@
           <span class="lb-icon">⇕</span><span class="lb-text" data-i18n="tool.expandAll">expandir tudo</span>
         </button>
         <!-- v0.7.11-web26: mini navegador de arquivos da pasta do agente -->
-        <button class="icon-btn" id="explorer-btn" title="Explorador de arquivos" aria-label="Abrir o explorador de arquivos" data-i18n-title="explorer.title">📁</button>
+        <!-- v0.7.13 (sem bump): compartilhar conversa/outputs/memórias via Drive -->
+        <button class="icon-btn bare-top-btn" id="share-btn" title="Compartilhar via Google Drive" aria-label="Compartilhar via Google Drive" data-i18n-title="share.title"><svg class="share-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><title>Compartilhar</title><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98"/></svg></button>
+        <button class="icon-btn bare-top-btn" id="receive-btn-top" title="Receber compartilhamento" aria-label="Receber compartilhamento" data-i18n-title="share.receiveTitle"><svg class="share-icon receive-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><title>Receber compartilhamento</title><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg></button>
+        <!-- v0.7.13 (sem bump): explorador logo depois de receber, no mesmo estilo SVG de contorno do compartilhar -->
+        <button class="icon-btn bare-top-btn" id="explorer-btn" title="Explorador de arquivos" aria-label="Abrir o explorador de arquivos" data-i18n-title="explorer.title"><svg class="share-icon explorer-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><title>Explorador de arquivos</title><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg></button>
         <button class="icon-btn" id="session-menu-btn" title="Ações da sessão" aria-label="Ações da sessão" data-i18n-title="top.actions">⋯</button>
         <button class="icon-btn" id="settings-btn" title="Ajustes" aria-label="Ajustes" data-i18n-title="top.settings">⚙</button>
         <button class="icon-btn" id="refresh-btn" title="Atualizar" aria-label="Atualizar" data-i18n-title="top.refresh">↻</button>
@@ -304,6 +308,150 @@
       <button class="icon-btn" id="session-close" aria-label="Fechar" data-i18n-title="modal.close">✕</button>
     </div>
     <div class="model-list" id="session-actions"></div>
+  </div>
+</div>
+
+
+<!-- ── compartilhar via Google Drive (v0.7.13, sem bump) ─────────────── -->
+<div class="modal" id="share-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal-card share-card">
+    <div class="modal-head">
+      <h2 data-i18n="share.title">Compartilhar via Google Drive</h2>
+      <button class="icon-btn" id="share-close" aria-label="Fechar" data-i18n-title="modal.close">✕</button>
+    </div>
+    <div class="share-body">
+      <p class="share-note" data-i18n="share.subtitle"></p>
+      <div id="share-conv-row" class="share-conv"></div>
+
+      <h3><span data-i18n="share.outputs">Outputs (entregáveis)</span><span id="share-out-scope"></span></h3>
+      <p class="share-note" data-i18n="share.scopeNote"></p>
+      <div class="share-actions">
+        <button class="mini-btn" id="share-out-all" type="button" data-i18n="share.selectAll">Selecionar tudo</button>
+        <button class="mini-btn" id="share-out-none" type="button" data-i18n="share.clear">Limpar</button>
+        <span class="share-count"><span data-i18n="share.selected">selecionados</span>: <span id="share-out-count">0</span></span>
+      </div>
+      <input id="share-out-q" class="share-search" type="search" autocomplete="off"
+             placeholder="Buscar…" data-i18n-placeholder="share.search">
+      <div id="share-out-list" class="share-list"></div>
+
+      <h3><span data-i18n="share.memories">Memórias selecionadas (Minha memória)</span><span id="share-mem-scope"></span></h3>
+      <div class="share-actions">
+        <button class="mini-btn" id="share-mem-all" type="button" data-i18n="share.selectAll">Selecionar tudo</button>
+        <button class="mini-btn" id="share-mem-none" type="button" data-i18n="share.clear">Limpar</button>
+        <span class="share-count"><span data-i18n="share.selected">selecionados</span>: <span id="share-mem-count">0</span></span>
+      </div>
+      <input id="share-mem-q" class="share-search" type="search" autocomplete="off"
+             placeholder="Buscar…" data-i18n-placeholder="share.search">
+      <div id="share-mem-list" class="share-list"></div>
+      <label class="share-label" for="share-note-box" data-i18n="share.note">Recado para quem recebe (opcional)</label>
+      <textarea id="share-note-box" rows="2" data-i18n-placeholder="share.notePh"></textarea>
+      <h3 data-i18n="share.visibility">Como compartilhar</h3>
+      <div class="share-vis">
+        <label><input type="radio" name="share-vis" value="email" checked>
+          <span data-i18n="share.byEmail">Compartilhar com uma pessoa (e-mail)</span></label>
+        <label><input type="radio" name="share-vis" value="anyone">
+          <span data-i18n="share.anyone">Qualquer pessoa com o link</span></label>
+      </div>
+      <div id="share-email-block">
+        <label class="share-label" for="share-emails" data-i18n="share.emails">E-mails</label>
+        <textarea id="share-emails" rows="2" autocomplete="off" spellcheck="false"></textarea>
+      </div>
+      <div id="share-public-block" class="share-public" hidden>
+        <p data-i18n="share.anyoneWarn"></p>
+        <label><input type="checkbox" id="share-confirm-public">
+          <span data-i18n="share.confirmPublic">Entendo que o link será público</span></label>
+      </div>
+      <div id="share-warnings"></div>
+      <div id="share-result"></div>
+      <div id="share-message-block" hidden>
+        <label class="share-label" for="share-message" data-i18n="share.messageLabel">Mensagem para o destinatário</label>
+        <textarea id="share-message" rows="7" readonly></textarea>
+        <div class="share-link-row">
+          <button class="mini-btn" id="share-copy-message" type="button" data-i18n="share.copyMessage">Copiar mensagem</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="share-cancel" data-i18n="key.cancel">Cancelar</button>
+      <button class="btn primary" id="share-send" data-i18n="share.send">Compartilhar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── receber compartilhamento (v0.7.13, sem bump) ──────────────────── -->
+<div class="modal" id="receive-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal-card share-card">
+    <div class="modal-head">
+      <h2 data-i18n="share.receiveTitle">Receber compartilhamento</h2>
+      <button class="icon-btn" id="receive-close" aria-label="Fechar" data-i18n-title="modal.close">✕</button>
+    </div>
+    <div class="share-body">
+      <label class="share-label" for="receive-link" data-i18n="share.receiveLink">Colar link do pacote (.zip)</label>
+      <input id="receive-link" class="share-search" type="url" autocomplete="off" spellcheck="false"
+             placeholder="https://drive.google.com/file/d/…">
+      <label class="share-label" for="receive-file" data-i18n="share.receiveUpload">Ou subir o arquivo .zip</label>
+      <input id="receive-file" type="file" accept=".zip,application/zip">
+      <div id="receive-warnings"></div>
+      <div id="receive-result"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="receive-cancel" data-i18n="key.cancel">Cancelar</button>
+      <button class="btn primary" id="receive-btn" data-i18n="share.receiveBtn">Receber e importar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── meus compartilhamentos (v0.7.13, sem bump) ────────────────────── -->
+<div class="modal" id="shares-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal-card share-card">
+    <div class="modal-head">
+      <h2 data-i18n="share.myShares">Meus compartilhamentos</h2>
+      <button class="icon-btn" id="shares-close" aria-label="Fechar" data-i18n-title="modal.close">✕</button>
+    </div>
+    <div class="share-body">
+      <div id="shares-list" class="share-list"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="shares-cancel" data-i18n="key.cancel">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── carregando / link pronto (v0.7.13, sem bump) ──────────────────── -->
+<div class="modal" id="share-loading-modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal-card share-card share-link-card">
+    <div class="modal-head">
+      <h2 id="share-link-title" data-i18n="share.generating">Gerando o link…</h2>
+      <button class="icon-btn" id="share-link-close" aria-label="Fechar" data-i18n-title="modal.close">✕</button>
+    </div>
+    <div class="share-body">
+      <div id="share-loading-view">
+        <div class="share-spinner" aria-hidden="true"></div>
+        <p id="share-loading-step" data-i18n="share.genPreparing">Preparando o pacote…</p>
+        <p class="share-note" id="share-loading-time"></p>
+        <div class="share-progress"><i id="share-progress-bar"></i></div>
+      </div>
+      <div id="share-link-view" hidden>
+        <p class="share-note" data-i18n="share.linkReadyNote"></p>
+        <label class="share-label" for="share-link-box" data-i18n="share.zipLink"></label>
+        <div class="share-link-row">
+          <code id="share-link-box"></code>
+          <button class="mini-btn" id="share-copy-link" type="button" data-i18n="share.copyLink">Copiar link</button>
+        </div>
+        <div id="share-link-folder-row" class="share-link-row" hidden>
+          <span data-i18n="share.folderLink">Pasta no Drive</span>
+          <code id="share-link-folder"></code>
+        </div>
+        <label class="share-label" for="share-link-message" data-i18n="share.messageLabel"></label>
+        <textarea id="share-link-message" rows="7" readonly></textarea>
+        <p class="share-note" id="share-link-hint" data-i18n="share.messageHint"></p>
+        <div id="share-link-warnings"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" id="share-link-done" data-i18n="key.ok">OK</button>
+    </div>
   </div>
 </div>
 

@@ -900,6 +900,21 @@ Existe uma pasta persistente de skills personalizadas em:
         # comandos slash em PT (merge_ufvai_commands) — nunca sobrescreve os
         # comandos já definidos pelo usuário.
         write_json_atomic(OPENCODE_CFG, merge_opencode_config(cfg, AGENT_NAME))
+        # v0.7.13 (sem bump): política de modelo padrão + cadeia de fallback
+        # (Big Pickle → Gemini Flash-Lite → gratuitos; ou a preferência do
+        # usuário). Vale em TODO boot, com ou sem chave do Google. Com
+        # UFVAI_GOOGLE_MODEL_LOCK=1 o comportamento legado é preservado.
+        if str(os.environ.get("UFVAI_GOOGLE_MODEL_LOCK", "")).strip().lower() not in (
+            "1", "true", "yes",
+        ):
+            try:
+                from . import model_policy as _mp
+
+                _selector = _mp.apply_to_engine()
+                if _selector:
+                    logger.info("política de modelo: %s", _selector)
+            except Exception:  # noqa: BLE001 — o boot não pode cair pelo modelo
+                logger.exception("política de modelo: falha ao aplicar (boot segue).")
         # v0.7.7 — DRIVE GUARD: "My Drive" só é acessível dentro de PesquisAI
         # (inclusive com --auto). Instala o plugin no perfil do usuário e
         # reafirma as regras `deny` no opencode.json. Fail-open: se algo der
@@ -1412,21 +1427,25 @@ def seed_ufvai_greeting(
     if not bin_path:
         bin_path = shutil.which("opencode") or "/root/.opencode/bin/opencode"
     run_env = env if isinstance(env, dict) else dict(_os.environ)
-    # Verifica disponibilidade do "big pickle free" (OpenCode Zen).
-    # v0.7.5+ (sem bump): 25 s, não 10 s. A PRIMEIRA chamada de
-    # `opencode models` num boot frio passa de 10 s; o timeout devolvia
-    # model=None e a saudação caía no modelo padrão do opencode.json —
-    # se a chave dele estivesse sem quota, a mensagem não era semeada.
+    # v0.7.13 (sem bump): a saudação usa o MESMO modelo efetivo da política
+    # (Big Pickle → Gemini Flash-Lite → gratuitos; ou a preferência do usuário).
+    # v0.7.5+: 25 s, não 10 s. A PRIMEIRA chamada de `opencode models` num boot
+    # frio passa de 10 s; o timeout devolvia model=None e a saudação caía no
+    # modelo padrão do opencode.json — se a chave dele estivesse sem quota, a
+    # mensagem não era semeada.
     if model is None:
         try:
+            from . import model_policy as _mp
+
             listed = subprocess.run(
                 [bin_path, "models"], capture_output=True, text=True,
                 timeout=25, env=run_env,
             ).stdout or ""
-            if "opencode/big-pickle" in listed:
-                model = "opencode/big-pickle"
-            else:
-                model = None
+            ids = [
+                line.strip() for line in listed.splitlines()
+                if line.strip() and " " not in line.strip()
+            ]
+            model = _mp.resolve(_mp.get_policy(), ids).get("effective") or None
         except Exception:
             model = None
     # v0.7.5+ (sem bump): 1ª tentativa pela API do serviço.

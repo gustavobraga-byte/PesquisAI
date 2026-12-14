@@ -16,7 +16,10 @@ def test_plugin_fonte_tem_o_hook_e_a_janela_de_62s():
     assert "429" in js and "503" in js
     assert "62_000" in js
     assert "switchModel" in js and "switchAfter" in js
-    assert "google/gemini-3.1-flash-lite" in js
+    # v0.7.13 (sem bump): a cadeia padrão é Big Pickle → Gemini Flash-Lite.
+    assert "opencode/big-pickle" in js
+    assert "google/gemini-flash-lite-latest" in js
+    assert "ufvai-model-chain.json" in js
     assert (src / "package.json").is_file()
     assert json.loads((src / "package.json").read_text(encoding="utf-8"))["type"] == "module"
 
@@ -58,8 +61,10 @@ def test_config_ilegivel_nao_e_sobrescrito(tmp_path):
     assert cfg.read_text(encoding="utf-8") == before
 
 
-def test_fallback_apos_5_tentativas(tmp_path):
-    """Executa o plugin de verdade no Node: 5ª falha → troca para o 3.1."""
+def test_cadeia_de_fallback(tmp_path):
+    """Executa o plugin de verdade no Node: cota espera, 5ª falha troca para o
+    Big Pickle, falha dura troca na hora e a cadeia não volta para um modelo
+    que já falhou na mesma sessão."""
     import shutil
     import subprocess
 
@@ -70,16 +75,31 @@ def test_fallback_apos_5_tentativas(tmp_path):
 
     script = tmp_path / "t.mjs"
     plugin = pathlib.Path(rp.PLUGIN_SRC_DIR) / "index.js"
+    chain_file = tmp_path / "chain.json"
+    chain_file.write_text(
+        json.dumps({"chain": ["opencode/big-pickle", "google/gemini-flash-lite-latest"]}),
+        encoding="utf-8",
+    )
     script.write_text(
         f"""
 import plugin from {plugin.as_uri()!r};
 let hook;
 const calls = [];
 const ctx = {{
-  options: {{}},
+  options: {{ chainFile: {chain_file.as_uri()!r}.replace("file://", "") }},
   session: {{
     hook: async (_name, cb) => {{ hook = cb; }},
     switchModel: async (arg) => {{ calls.push(arg); }},
+  }},
+  model: {{
+    list: async () => ([
+      {{ providerID: "opencode", id: "big-pickle", enabled: true, status: "active",
+         cost: [{{ input: 0, output: 0 }}] }},
+      {{ providerID: "opencode", id: "flint-v1.1-free", enabled: true, status: "active",
+         cost: [{{ input: 0, output: 0 }}] }},
+      {{ providerID: "opencode-go", id: "kimi-k3", enabled: true, status: "active",
+         cost: [{{ input: 1, output: 2 }}] }},
+    ]),
   }},
 }};
 await plugin.setup(ctx);
@@ -92,7 +112,8 @@ const a = {{ ...base, attempt: 2, decision: {{}} }};
 await hook(a);
 const b = {{ ...base, attempt: 5, decision: {{}} }};
 await hook(b);
-const c = {{ ...base, attempt: 6, model: {{ providerID: "google", id: "gemini-3.1-flash-lite" }}, decision: {{}} }};
+// logo depois da troca: espera no modelo novo (janela de 90 s)
+const c = {{ ...base, attempt: 6, model: {{ providerID: "opencode", id: "big-pickle" }}, decision: {{}} }};
 await hook(c);
 const d = {{ ...base, attempt: 2, error: {{ status: 429, message: "Too many requests" }}, decision: {{}} }};
 await hook(d);
@@ -100,14 +121,18 @@ const e = {{ ...base, attempt: 2, error: {{ status: 503, message: "Service overl
 await hook(e);
 const f = {{ ...base, attempt: 2, error: {{ status: 503, message: "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later." }}, decision: {{}} }};
 await hook(f);
+// falha dura em outra sessão: troca imediata, sem esperar 5 tentativas
+const g = {{ sessionID: "s2", model: {{ providerID: "opencode", id: "big-pickle" }},
+            error: {{ status: 401, message: "Unauthorized" }}, attempt: 1, decision: {{ retry: false }} }};
+await hook(g);
+// o modelo que já falhou na s2 (big-pickle) não é escolhido de novo
+const h = {{ sessionID: "s2", model: {{ providerID: "google", id: "gemini-flash-lite-latest" }},
+            error: {{ status: 402, message: "insufficient credits" }}, attempt: 2, decision: {{}} }};
+await hook(h);
 console.log(JSON.stringify({{
   calls,
-  a: a.decision,
-  b: b.decision,
-  c: c.decision,
-  d: d.decision,
-  e: e.decision,
-  f: f.decision,
+  a: a.decision, b: b.decision, c: c.decision, d: d.decision,
+  e: e.decision, f: f.decision, g: g.decision, h: h.decision,
 }}));
 """,
         encoding="utf-8",
@@ -119,9 +144,13 @@ console.log(JSON.stringify({{
 
     data = _json.loads(out.stdout)
     assert data["a"]["retry"] is True and data["a"]["delay"] >= 5000   # espera, sem trocar
-    assert data["calls"] == [{"sessionID": "s1", "model": {"providerID": "google", "id": "gemini-3.1-flash-lite"}}]
+    assert data["calls"][0] == {"sessionID": "s1", "model": {"providerID": "opencode", "id": "big-pickle"}}
     assert data["b"]["retry"] is True and data["b"]["delay"] == 1500    # 5ª falha → fallback
-    assert data["c"]["retry"] is True and data["c"]["delay"] >= 5000    # já no fallback: espera normal
+    assert data["c"]["retry"] is True and data["c"]["delay"] >= 5000    # janela de 90 s: espera
     assert data["d"] == {}                                              # 429 genérico: motor decide
     assert data["e"] == {"retry": True, "delay": 5000}                  # overload: espera curta
     assert data["f"] == {"retry": True, "delay": 5000}                  # "high demand": 5 s
+    assert data["g"] == {"retry": True, "delay": 1500}                  # falha dura: troca já
+    assert data["calls"][1] == {"sessionID": "s2", "model": {"providerID": "google", "id": "gemini-flash-lite-latest"}}
+    assert data["h"] == {"retry": True, "delay": 1500}                  # s2: big-pickle já falhou
+    assert data["calls"][2]["model"] == {"providerID": "opencode", "id": "flint-v1.1-free"}

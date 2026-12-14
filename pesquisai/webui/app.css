@@ -359,6 +359,16 @@ html[data-theme="pesquisai-light"] .new-session { color: #fff; }
   /* v0.7.11-web25: a rolagem automática acompanha o texto em tempo real —
      com animação, a vista ficava sempre um pouco acima do fim. */
   scroll-behavior: auto;
+  /* 14/12 (sem bump) PARTE 6: as três regras abaixo são o que impede o
+     "tremido" de rolagem quando o conteúdo cresce a cada token:
+     · overflow-anchor: none  → o Chrome não "ancora" o scroll sozinho
+       (ele ajustava ±alguns px ao mesmo tempo que nós rolavamos = briga);
+     · scrollbar-gutter: stable → a barra não aparece/desaparece, então a
+       largura do texto não muda e não há reflow/repintura em ciclo;
+     · overscroll-behavior: contain → o fim da conversa não puxa a página. */
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .msg {
@@ -1442,11 +1452,21 @@ body.resizing .exp-vresizer { background: var(--accent-dim); }
 
 /* ── v0.7.11-web25: rolagem automática, “Sobre” e autosave ─────────── */
 
-/* botão “ir para o fim” (aparece quando o usuário rola para cima) */
+/* botão “ir para o fim” (aparece quando o usuário rola para cima)
+   v0.7.13 (sem bump): `position: sticky`, NÃO absolute — absoluto dentro do
+   próprio scroller era posicionado em relação ao conteúdo rolável e sumia da
+   tela justamente quando o usuário lia as mensagens antigas.
+   14/12: o sticky ocupava ALTURA no fluxo — aparecer/sumir mudava o
+   scrollHeight (~40px) e disparava o ResizeObserver em ciclo (o tremido).
+   Agora é `visibility` (não ocupa/esconde altura) + altura reservada. */
 .jump-btn {
-  position: absolute;
-  right: 18px;
+  position: sticky;
   bottom: 14px;
+  display: block;
+  margin-left: auto;
+  margin-right: 18px;
+  margin-top: 6px;
+  visibility: visible;
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -1459,6 +1479,7 @@ body.resizing .exp-vresizer { background: var(--accent-dim); }
   z-index: 8;
 }
 .jump-btn:hover { border-color: var(--accent); color: var(--accent); }
+.jump-btn[hidden] { visibility: hidden !important; }
 .thread { position: relative; }
 
 /* ── ficha do UFVAI (aba “Sobre”) ──────────────────────────────────── */
@@ -2531,7 +2552,10 @@ pre.code[data-lang]::before {
    v0.7.11-web41 — performance e organização de sessões
    ═══════════════════════════════════════════════════════════════════════ */
 .msg { contain: layout paint style; }
-.answer { content-visibility: auto; contain-intrinsic-size: auto 120px; }
+/* v0.7.13 (sem bump): `content-visibility: auto` + `contain-intrinsic-size`
+   foram REMOVIDOS de .answer — respostas fora da tela usavam altura estimada
+   (120px), o que tornava `scrollHeight` instável e a rolagem automática falhava
+   "às vezes", sobretudo ao colar no fim durante o streaming. */
 
 .session-group {
   padding: 10px 12px 4px;
@@ -2550,3 +2574,198 @@ pre.code[data-lang]::before {
 }
 .session-item:hover .s-pin,
 .session-item.pinned .s-pin { opacity: .9; }
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   v0.7.13 (sem bump) — compositor no celular, compartilhamento e política
+   de modelo. Fica no fim do arquivo para vencer as regras anteriores do
+   compositor (o tema web34 só muda a pele, não o layout).
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Celular: ÁREA DE ESCREVER em cima, ÍCONES embaixo (alvos de 42px).
+   Hoje o textarea e os 5 botões são irmãos em linha; sem wrapper de ícones,
+   a grade com áreas é o caminho que não exige mudar o HTML. */
+@media (max-width: 900px) {
+  .composer-inner {
+    display: grid;
+    grid-template-columns: 42px 42px 42px 1fr 42px;
+    grid-template-areas:
+      "txt txt txt txt txt"
+      "voice fav attach send stop";
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 6px;
+    padding: 8px;
+  }
+  .composer-inner #input {
+    grid-area: txt;
+    width: 100%;
+    font-size: 16px !important;   /* anti-zoom do iOS — manter */
+    max-height: 140px;
+  }
+  .composer-inner #voice-live-btn { grid-area: voice; }
+  .composer-inner #fav-btn { grid-area: fav; }
+  .composer-inner #attach-btn { grid-area: attach; }
+  .composer-inner #send-btn { grid-area: send; justify-self: end; }
+  .composer-inner #stop-btn { grid-area: stop; }
+  .composer-inner #file-input { display: none !important; }
+  .composer-inner .send,
+  .composer-inner .stop,
+  .composer-inner #voice-live-btn,
+  .composer-inner #fav-btn,
+  .composer-inner #attach-btn {
+    width: 42px; height: 42px; min-width: 42px; min-height: 42px;
+  }
+  .fav-menu { bottom: calc(100% + 6px); }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .composer-inner #input { max-height: 56px; }
+}
+
+/* ── política de modelo (Ajustes → Modelo) ───────────────────────────── */
+.mp-status { color: var(--ink-dim); font-size: 12.5px; margin: 2px 0 8px; }
+.mp-chain { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.mp-item {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 7px 10px; background: var(--panel-2);
+}
+.mp-item .mp-pos { font-weight: 700; color: var(--accent); min-width: 18px; text-align: center; }
+.mp-item .mp-name { flex: 1; min-width: 140px; font-size: 13px; }
+.mp-item .mp-name small { display: block; color: var(--ink-dim); font-size: 11px; }
+.mp-item.is-effective { border-color: var(--accent); }
+.mp-add-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
+.mp-add-row select { flex: 1; min-width: 180px; }
+
+/* ── compartilhar / receber (modais) ─────────────────────────────────── */
+.share-card { max-width: 720px; width: calc(100vw - 32px); }
+.share-body { padding: 4px 18px 14px; overflow-y: auto; max-height: 72vh; }
+.share-body h3 { margin: 14px 0 6px; font-size: 13px; }
+.share-note { color: var(--ink-dim); font-size: 12.5px; margin: 0 0 8px; }
+.share-conv { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.share-search {
+  width: 100%; box-sizing: border-box; margin: 0 0 6px; padding: 7px 10px;
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.share-list {
+  display: flex; flex-direction: column; gap: 4px; max-height: 220px;
+  overflow-y: auto; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); padding: 6px; background: var(--panel-2);
+}
+.share-row {
+  display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px;
+  padding: 4px 6px; border-radius: 6px; cursor: pointer;
+}
+.share-row:hover { background: var(--panel); }
+.share-row .share-meta { color: var(--ink-dim); font-size: 11px; display: block; }
+.share-label { display: block; margin: 12px 0 4px; font-size: 12.5px; color: var(--ink-dim); }
+.share-body textarea {
+  width: 100%; box-sizing: border-box; padding: 7px 10px; resize: vertical;
+  background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+}
+.share-vis { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.share-vis label, .share-public label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.share-public {
+  border: 1px solid var(--amber, #d4b56a); border-radius: var(--radius-sm);
+  padding: 10px 12px; margin-top: 10px; font-size: 12.5px; background: var(--panel-2);
+}
+.share-public p { margin: 0 0 8px; }
+.share-result { margin-top: 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px; }
+.share-link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.share-link-row code { word-break: break-all; flex: 1; min-width: 200px; font-size: 11.5px; }
+.share-warn {
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 8px 10px; color: var(--ink-dim); font-size: 12px; margin-top: 10px;
+}
+
+
+/* ── compartilhar: escopo da conversa + selecionar tudo (v0.7.13) ───── */
+.share-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px;
+}
+.share-showall { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
+.share-count { margin-left: auto; color: var(--ink-dim); font-size: 12px; }
+.share-row.is-scoped { border-left: 3px solid var(--accent); }
+.share-row .share-scope-tag {
+  font-size: 10px; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 99px; padding: 0 6px; margin-left: 6px; white-space: nowrap;
+}
+#share-message { font-family: var(--font-mono, monospace); font-size: 11.5px; }
+
+
+/* ── compartilhar: janela do link + alvos de Toque no celular (v0.7.13) ─ */
+.share-link-card { max-width: 560px; }
+.share-spinner {
+  width: 44px; height: 44px; margin: 18px auto 10px;
+  border-radius: 50%; border: 4px solid var(--line);
+  border-top-color: var(--accent);
+  animation: share-spin 0.9s linear infinite;
+}
+@keyframes share-spin { to { transform: rotate(360deg); } }
+#share-loading-step { text-align: center; font-size: 14px; margin: 4px 0 2px; }
+#share-loading-time { text-align: center; min-height: 1em; }
+.share-progress {
+  height: 8px; border-radius: 99px; background: var(--panel-2);
+  border: 1px solid var(--line); overflow: hidden; margin: 10px 0 6px;
+}
+.share-progress > i {
+  display: block; height: 100%; width: 8%;
+  background: var(--accent); transition: width .3s ease;
+}
+.share-icon { vertical-align: -3px; }
+.top-actions .share-top-btn .lb-icon,
+.top-actions .receive-top-btn .lb-icon,
+.top-actions .explorer-top-btn .lb-icon { font-size: 15px; line-height: 1; }
+.top-actions .explorer-top-btn .explorer-icon { vertical-align: -3px; }
+
+/* Celular: comandos COMODOS — alvos grandes, rodapé fixo e rolável por cima */
+@media (max-width: 900px) {
+  .modal-foot {
+    position: sticky; bottom: 0;
+    background: var(--panel);
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line);
+    display: flex; gap: 10px;
+  }
+  .modal-foot .btn {
+    flex: 1 1 auto;
+    min-height: 52px;
+    font-size: 15px;
+    padding: 12px 16px;
+  }
+  .share-body { max-height: calc(100dvh - 210px); }
+  .share-list { max-height: 300px; }
+  .share-row { min-height: 52px; align-items: center; padding: 8px; font-size: 14px; }
+  .share-row input[type="checkbox"] { width: 24px; height: 24px; flex: none; }
+  .share-vis label, .share-public label { min-height: 52px; align-items: center; font-size: 14px; }
+  .share-vis input[type="radio"], .share-public input[type="checkbox"] {
+    width: 24px; height: 24px; flex: none;
+  }
+  .share-actions .mini-btn { min-height: 44px; padding: 10px 14px; font-size: 13px; }
+  .share-showall { min-height: 44px; font-size: 13px; }
+  .share-body textarea, .share-body input[type="text"],
+  .share-body input[type="url"], .share-body select { font-size: 16px; padding: 11px 12px; }
+  .top-actions .icon-btn { width: 44px; height: 44px; }
+  .top-actions .icon-btn.labelled { width: 44px; min-width: 44px; padding: 0; gap: 0; }
+  .top-actions .icon-btn.labelled .lb-text { display: none; }
+  .share-link-row .mini-btn, .share-link-row .btn { min-height: 44px; padding: 10px 14px; }
+}
+/* 14/12: no responsivo ficam SÓ os ícones na barra superior (sem rótulos) —
+   compartilhar/receber/expandir usam apenas o glifo, alvo de 44px. */
+
+/* 14/12 (sem bump): compartilhar/receber/explorador são ÍCONES NUS na barra
+   superior — sem caixa/borda e sem rótulo, como os demais botões (⋯ ⚙ ↻).
+   O alvo de toque continua grande (44px no celular), só muda a aparência. */
+.top-actions .bare-top-btn {
+  border: none;
+  background: transparent;
+  width: 34px; height: 34px;
+  padding: 0;
+}
+.top-actions .bare-top-btn:hover { background: transparent; border: none; color: var(--ink); }
+.top-actions .bare-top-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 900px) {
+  .top-actions .bare-top-btn { width: 44px; height: 44px; }
+}
