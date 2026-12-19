@@ -430,23 +430,82 @@ def _cap_eff() -> int:
     return 0
 
 
+# ── Cliente OpenVPN em espaço de usuário (v0.7.13-vpn2) ─────────
+# A imagem do Colab de 17/12/2026 passou a bloquear unshare(2) por seccomp
+# (EPERM). Sem namespace não há como criar o tun0 clássico; o caminho
+# alternativo é o OpenVPN em espaço de usuário (Go: sing-openvpn + gVisor)
+# que publica um SOCKS5 local — veja `_connect_ovpnsocks`.
+_UNSHARE_OK: bool | None = None
+
+
+def _unshare_works() -> bool:
+    """Testa se ``unshare -Urn`` funciona de fato (seccomp pode bloquear)."""
+    global _UNSHARE_OK
+    if _UNSHARE_OK is None:
+        try:
+            proc = subprocess.run(
+                ["unshare", "-Urn", "true"], capture_output=True, timeout=5
+            )
+            _UNSHARE_OK = proc.returncode == 0
+        except Exception:  # noqa: BLE001
+            _UNSHARE_OK = False
+    return _UNSHARE_OK
+
+
+def _ovpn_socks_src() -> str:
+    """Onde está o executável ovpn-socks (instalado ou no Drive)."""
+    env = (os.environ.get("UFVAI_OVPNSOCKS_BIN") or "").strip()
+    for cand in (
+        env,
+        _which("ovpn-socks"),
+        "/usr/local/bin/ovpn-socks",
+        "/tmp/pesquisai/bin/ovpn-socks",
+    ):
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    drive = Path(default_backup_dir()) / "ufvai-vpn" / "ovpn-socks"
+    if drive.is_file():
+        return str(drive)
+    return ""
+
+
+def _ovpn_socks_bin() -> str:
+    """Caminho local executável do ovpn-socks (copia do Drive na 1ª vez)."""
+    local = state_dir() / "ovpn-socks"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    src = _ovpn_socks_src()
+    if not src:
+        return ""
+    try:
+        if os.path.abspath(src) != os.path.abspath(local):
+            shutil.copyfile(src, local)
+            os.chmod(local, 0o755)
+        return str(local) if os.access(local, os.X_OK) else ""
+    except OSError:
+        return src if os.access(src, os.X_OK) else ""
+
+
 def capabilities() -> dict:
     """Diagnóstico do que o ambiente permite."""
     is_colab = os.path.isdir("/content/drive") or os.path.isdir("/content")
     has_tun = os.path.exists("/dev/net/tun")
     has_net_admin = bool(_cap_eff() & NET_ADMIN_BIT)
-    has_unshare = bool(_which("unshare"))
+    # v0.7.13-vpn2: o binário `unshare` existir não basta — a imagem nova do
+    # Colab (17/12/2026) bloqueia a criação de namespaces por seccomp.
+    has_unshare = bool(_which("unshare")) and _unshare_works()
     has_nsenter = bool(_which("nsenter"))
     has_slirp = bool(_which("slirp4netns"))
     has_openvpn = bool(_which("openvpn"))
     euid = os.geteuid()
+    ovpnsocks = _ovpn_socks_bin()
 
     if has_openvpn and has_tun and has_net_admin:
         mode = "direct"
     elif has_openvpn and has_unshare and has_slirp and has_nsenter:
         mode = "netns"
-    elif not has_openvpn or (not has_slirp and not (has_tun and has_net_admin)):
-        mode = "unavailable"
+    elif ovpnsocks:
+        mode = "ovpnsocks"
     else:
         mode = "unavailable"
 
@@ -461,6 +520,8 @@ def capabilities() -> dict:
         "has_openvpn": has_openvpn,
         "openvpn": _which("openvpn"),
         "slirp4netns": _which("slirp4netns"),
+        "has_ovpnsocks": bool(ovpnsocks),
+        "unshare_works": bool(has_unshare),
         "mode": mode,
         "can_install": bool(_which("apt-get")) and euid == 0,
     }
@@ -489,6 +550,10 @@ def ensure_tun() -> tuple[bool, str]:
 def ensure_dependencies() -> tuple[bool, str]:
     """Instala openvpn/slirp4netns quando faltam (somente root + apt)."""
     caps = capabilities()
+    if caps["mode"] == "ovpnsocks":
+        # Modo espaço de usuário: o binário ovpn-socks já está local (foi
+        # copiado do Drive por _ovpn_socks_bin) — nada de apt.
+        return True, "ovpn-socks (espaço de usuário) presente"
     need = []
     if not caps["has_openvpn"]:
         need.append("openvpn")
@@ -1170,7 +1235,15 @@ def add_forward(
             raise VPNError("Conecte a VPN da UFV antes de encaminhar a porta.")
         ns_pid = (_STATE.get("pids") or {}).get("ns")
         dns = list(_STATE.get("dns") or [])
+        mode = _STATE.get("mode", "")
+        proxy_now = _STATE.get("proxy", "")
     if not ns_pid or not _pid_alive(int(ns_pid)):
+        if mode == "ovpnsocks":
+            raise VPNError(
+                "Neste modo (OpenVPN em espaço de usuário) o encaminhamento de "
+                "portas não é suportado — use o proxy SOCKS5 da VPN "
+                f"({proxy_now or 'socks5h://127.0.0.1:1081'})."
+            )
         raise VPNError("O namespace da VPN não está ativo. Reconecte.")
 
     if local_port:
@@ -1337,13 +1410,18 @@ def _cleanup_processes() -> None:
     for key, pid in pids.items():
         if key.startswith("forward_") and pid:
             _kill_pid(int(pid))
-    for key in ("openvpn", "socks", "slirp", "ns"):
+    for key in ("openvpn", "socks", "slirp", "ns", "ovpnsocks"):
         pid = pids.get(key)
         if pid:
             _kill_pid(int(pid))
     auth = state_dir() / "run" / "auth"
     try:
         auth.unlink(missing_ok=True)
+    except OSError:
+        pass
+    # Credenciais do ovpn-socks ficam num cofre cifrado local: apaga junto.
+    try:
+        shutil.rmtree(state_dir() / "ovpnsocks", ignore_errors=True)
     except OSError:
         pass
 
@@ -1609,9 +1687,10 @@ def _connect_impl(
         caps = capabilities()
         if caps["mode"] == "unavailable":
             raise VPNError(
-                "Este ambiente não permite VPN: faltam TUN/NET_ADMIN e não há "
-                "unshare + slirp4netns. No Colab isso normalmente funciona; "
-                "verifique se o runtime é o padrão."
+                "Este ambiente não permite VPN: faltam TUN/NET_ADMIN, o "
+                "runtime bloqueia namespaces (unshare) e o cliente "
+                "ovpn-socks não foi encontrado. Coloque o binário em "
+                "backups/ufvai-vpn/ovpn-socks (Drive) e reconecte."
             )
 
     _CANCEL.clear()
@@ -1661,6 +1740,18 @@ def _connect_impl(
     _check_cancel()
     if not ok:
         raise VPNError(msg)
+
+    # v0.7.13-vpn2: sem namespace (seccomp bloqueia unshare), usa o OpenVPN
+    # em espaço de usuário (ovpn-socks → SOCKS5 local). Não precisa de TUN.
+    if caps["mode"] == "ovpnsocks":
+        if full_tunnel:
+            raise VPNError(
+                "O túnel total não é suportado no modo espaço de usuário "
+                "(o tráfego pela VPN sai apenas pelo proxy SOCKS5)."
+            )
+        _connect_ovpnsocks(prof, cpf, password, remember, backup_dir)
+        return
+
     ok_tun, msg_tun = ensure_tun()
     if not ok_tun and caps["mode"] == "netns":
         raise VPNError(msg_tun)
@@ -1683,6 +1774,210 @@ def _connect_impl(
         _connect_direct(runtime, auth_file, cpf, password, remember, backup_dir, full_tunnel)
     else:
         _connect_netns(runtime, auth_file, cpf, password, remember, backup_dir, full_tunnel)
+
+
+# ── Modo espaço de usuário (ovpn-socks → SOCKS5) ────────────────
+
+def _ovpnsocks_http(
+    port: int,
+    path: str,
+    method: str = "GET",
+    payload: dict | None = None,
+    cookie: str = "",
+) -> tuple[int, dict, str]:
+    """Chamada à API local do ovpn-socks (só 127.0.0.1)."""
+    import urllib.error
+
+    url = f"http://127.0.0.1:{port}{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"X-OVPN-Socks": "1"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    if cookie:
+        headers["Cookie"] = cookie
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            set_cookie = resp.headers.get("Set-Cookie", "") or ""
+            body = json.loads(raw) if raw.strip() else {}
+            return int(resp.status), body, set_cookie
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            body = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            body = {"error": raw[:300]}
+        set_cookie = (exc.headers.get("Set-Cookie", "") if exc.headers else "") or ""
+        return int(exc.code), body, set_cookie
+    except Exception as exc:  # noqa: BLE001
+        return 0, {"error": str(exc)}, ""
+
+
+def _connect_ovpnsocks(
+    prof: Path,
+    cpf: str,
+    password: str,
+    remember: bool,
+    backup_dir: str | None,
+) -> None:
+    """OpenVPN em espaço de usuário (sing-openvpn + gVisor) → SOCKS5 local.
+
+    O runtime novo do Colab bloqueia ``unshare`` (seccomp/EPERM), então o
+    ``tun0`` clássico e o namespace não existem mais. O binário ``ovpn-socks``
+    fala o protocolo OpenVPN em Go (tls-auth, AES-256-GCM, comp-lzo), mantém
+    seu próprio TCP/IP (gVisor) e publica um SOCKS5 em 127.0.0.1:<porta>.
+    """
+    bin_path = _ovpn_socks_bin()
+    if not bin_path:
+        raise VPNError(
+            "O cliente ovpn-socks não está disponível (coloque o binário em "
+            "backups/ufvai-vpn/ovpn-socks no Drive e reconecte)."
+        )
+
+    _set_state(progress="Preparando o cliente OpenVPN em espaço de usuário…")
+    data_dir = state_dir() / "ovpnsocks"
+    shutil.rmtree(data_dir, ignore_errors=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(data_dir, 0o700)
+
+    text = _read(prof)
+    socks_port = _free_port(SOCKS_HOST_PORT)
+
+    # O parser do ovpn-socks é estrito: remove só as diretivas que ele declara
+    # não suportadas (ex.: `route-delay 2`, `dev tun` duplicado) e tenta de novo.
+    profile_id = ""
+    log_tail = ""
+    for _attempt in range(12):
+        payload = {
+            "name": "UFV",
+            "ovpn": text,
+            "username": cpf,
+            "password": password,
+            "listen": f"127.0.0.1:{socks_port}",
+            "auto_connect": False,
+            "auto_reconnect": True,
+        }
+        proc = subprocess.run(
+            [bin_path, "-data-dir", str(data_dir), "-import", "-"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        log_tail = out[-400:]
+        if proc.returncode != 0:
+            match = re.search(
+                r"line (\d+) \([^)]+\): (?:unsupported directive|duplicate directive)",
+                out,
+            )
+            if match:
+                lines = text.splitlines()
+                ln = int(match.group(1))
+                if 1 <= ln <= len(lines):
+                    lines.pop(ln - 1)
+                    text = "\n".join(lines) + "\n"
+                    continue
+            raise VPNError(
+                "O perfil .ovpn não foi aceito pelo cliente em espaço de "
+                "usuário: " + _redact(out)[-300:]
+            )
+        match = re.search(r"([0-9a-f]{24})", out)
+        if match:
+            profile_id = match.group(1)
+        break
+    if not profile_id:
+        raise VPNError(
+            "Não foi possível importar o perfil no ovpn-socks: "
+            + _redact(log_tail)[-300:]
+        )
+
+    _set_state(progress="Iniciando o túnel OpenVPN (espaço de usuário)…")
+    web_port = _free_port(2080)
+    log = state_dir() / "ovpnsocks.log"
+    server = subprocess.Popen(
+        [
+            bin_path,
+            "-listen", f"127.0.0.1:{web_port}",
+            "-no-browser",
+            "-data-dir", str(data_dir),
+        ],
+        stdout=open(log, "wb"),
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    with _LOCK:
+        _STATE["pids"] = {"ovpnsocks": server.pid}
+
+    if not _wait_for(lambda: _port_open("127.0.0.1", web_port, 0.4), timeout=15):
+        raise VPNError(
+            "O serviço ovpn-socks não abriu na porta local "
+            f"127.0.0.1:{web_port}. Veja {log}"
+        )
+
+    code, body, set_cookie = _ovpnsocks_http(
+        web_port, "/api/login", "POST",
+        {"username": "admin", "password": "admin"},
+    )
+    cookie = (set_cookie or "").split(";", 1)[0]
+    if code != 200 or not cookie:
+        raise VPNError(
+            "Não foi possível autenticar no serviço ovpn-socks local "
+            f"(HTTP {code}): {_redact(str(body))[:200]}"
+        )
+
+    _set_state(progress="Autenticando na VPN da UFV…")
+    code, body, _ = _ovpnsocks_http(
+        web_port, f"/api/profiles/{profile_id}/start", "POST", {}, cookie
+    )
+    if code != 200:
+        raise VPNError(
+            "O ovpn-socks recusou o início da conexão: "
+            + _redact(str(body))[:300]
+        )
+
+    state_doc: dict = {}
+    deadline = _now() + 80
+    while _now() < deadline:
+        _check_cancel()
+        code, state_doc, _ = _ovpnsocks_http(
+            web_port, f"/api/profiles/{profile_id}/status", cookie=cookie
+        )
+        st = (state_doc or {}).get("state") if isinstance(state_doc, dict) else ""
+        if st == "connected":
+            break
+        if st == "error":
+            err = str((state_doc or {}).get("error") or "")
+            if "authentication failed" in err.lower():
+                raise VPNError(
+                    "CPF ou senha recusados pela VPN da UFV. Confira as "
+                    "credenciais do portal vpn.ufvnet.ufv.br."
+                )
+            raise VPNError(
+                "Falha no OpenVPN (espaço de usuário): " + _redact(err)[:400]
+            )
+        time.sleep(0.4)
+    else:
+        raise VPNError(
+            "Tempo esgotado aguardando a VPN (ovpn-socks). Últimas linhas: "
+            + _redact(str((state_doc or {}).get("error") or ""))[:300]
+        )
+
+    tun_ip = str((state_doc or {}).get("tunnel_ip") or "")
+    routes = list((state_doc or {}).get("routes") or [])
+    dns = list((state_doc or {}).get("dns") or [])
+    if not _wait_for(lambda: _port_open("127.0.0.1", socks_port), timeout=10):
+        raise VPNError(
+            "O túnel subiu, mas o proxy SOCKS5 127.0.0.1:%d não respondeu."
+            % socks_port
+        )
+
+    _finish_connect(
+        tun_ip, routes, dns, cpf, password, remember, backup_dir,
+        "ovpnsocks", proxy=f"socks5h://127.0.0.1:{socks_port}",
+        host_port=socks_port, guest_port=0, full_tunnel=False,
+    )
 
 
 def _connect_direct(
@@ -2334,6 +2629,14 @@ def test(proxy: str = "", timeout: int = 15, url: str = "") -> dict:
         diag_internal = _ns_diag(int(ns_pid), "sistemas.ufv.br")
         diag_public = _ns_diag(int(ns_pid), "www.ufv.br")
         path = "netns"
+    elif mode == "ovpnsocks":
+        # espaço de usuário: tudo pelo proxy SOCKS5 local do ovpn-socks
+        proxy_ip, ip_source = _ip_via(clean, timeout=min(timeout, 12))
+        internal = _curl_raw(clean, TEST_INTERNAL_URL, timeout)
+        public = _curl_raw(clean, TEST_PUBLIC_URL, timeout)
+        diag_internal = {"host": "sistemas.ufv.br", "ip": "", "route": ""}
+        diag_public = {"host": "www.ufv.br", "ip": "", "route": ""}
+        path = "ovpnsocks"
     else:
         # modo direto: o host já está roteado pela VPN (split ou total)
         proxy_ip, ip_source = _ip_via("", timeout=min(timeout, 12))
